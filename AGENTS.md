@@ -1,0 +1,45 @@
+# jellyfin-plugin-animethemes
+
+Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner's Jellyfin (phoenix). GitHub
+`JohnnyTaxs/jellyfin-plugin-animethemes` (the local remote is named `main`, not `origin`: `git remote`), branch `main`.
+
+## Changes and releases
+
+- Work on a branch, open a pull request to `main` (`gh pr create`); CI runs the official Jellyfin build
+  (`build.yaml`, reusable workflow pinned) and `dotnet test` (`test.yaml`). Markdown-only changes run no CI.
+- A release is a tag `vX.Y.Z` on `main`, pushed **only with the owner's ok**: `publish.yaml` builds, checks that the
+  tag matches the built version, publishes the GitHub release (notes from the `## X.Y.Z` section of `CHANGELOG.md`)
+  and commits the new entry to `manifest.json` on `main` ("Update manifest for X.Y.Z.0").
+- Before tagging, the version must be the same in `build.yaml` (`version: "X.Y.Z.0"`, plus its `changelog`) and
+  `Directory.Build.props`, with a `CHANGELOG.md` section. The CI artifact (`gh run download <run> -n build-artifact`)
+  holds `animethemes_X.Y.Z.0.zip` with `meta.json`: check its version there.
+- Jellyfin installs it from the manifest (`https://raw.githubusercontent.com/JohnnyTaxs/jellyfin-plugin-animethemes/main/manifest.json`);
+  updating the plugin on phoenix is the owner's step (or with their ok).
+
+## Building and testing on the MacBook Air
+
+- Only the .NET 11 SDK is installed; CI uses 10.0.x. It builds `net10.0` fine, but its analyzers are stricter (CA1860
+  etc. with `TreatWarningsAsErrors`): fix those, they are valid on 10 too.
+- Tests need a runtime: `DOTNET_ROLL_FORWARD=Major dotnet test Jellyfin.Plugin.AnimeThemes.Tests/Jellyfin.Plugin.AnimeThemes.Tests.csproj`.
+- A live check against the real API: a file-based app (`dotnet run live.cs`) in the scratchpad with
+  `#:project <path of the plugin csproj>`, `#:property RollForward=Major`, `#:property PublishAot=false` and
+  `#:property JsonSerializerIsReflectionEnabledByDefault=true` (file-based apps disable reflection JSON by default).
+
+## The AnimeThemes API
+
+- The JSON:API (`api.animethemes.moe`) is deprecated (2026-07-27) and answers 503 to everything since mid-November
+  2026. Since 8.1.0 the plugin uses the GraphQL API documented at https://api-docs.animethemes.moe/graphql/ :
+  `https://rs.animethemes.moe/graphql` (Rust backend), query `filterAnimeByExternalSite(site: ANIDB, id: [...])`,
+  at most 100 ids per query, 90 requests per minute, depth limit 15, complexity 200. Fields are camelCase
+  (`themes`, `entries`, `videos { nodes }`, `resourcesV2`); enums are upper case (`OP`/`ED`/`IN`, overlap
+  `NONE`/`TRANS`/`OVER`). `https://graphql.animethemes.moe/` is the older PHP GraphQL server with another schema
+  (`findAnimeByExternalSite`, `animethemes`, `animethemeentries`): not the one documented.
+- Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
+  a `GET` works.
+- Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.
+
+## Logs on phoenix
+
+Grafana MCP, Loki datasource `be4uului6olc0f`: `{host="phoenix.int.tassoni.net",container="jellyfin"} |= "AnimeThemes"`.
+The scheduled task runs every 12 hours (about 11:06 and 23:07 UTC). Since 8.1.0 an unavailable API is one warning per
+run, "AnimeThemes lookup stopped: ...".

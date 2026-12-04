@@ -1,10 +1,7 @@
-using System.Collections.ObjectModel;
-using System.Text.Json.Serialization;
-
 namespace Jellyfin.Plugin.AnimeThemes.Models;
 
 /// <summary>
-/// A video API resource represents a WebM of an anime theme.
+/// A video represents a WebM of an anime theme.
 ///
 /// For example, the video Bakemonogatari-OP1.webm represents the WebM of the Bakemonogatari OP1 theme.
 /// </summary>
@@ -17,15 +14,12 @@ namespace Jellyfin.Plugin.AnimeThemes.Models;
 /// <param name="Creditless">Whether the video is creditless.</param>
 /// <param name="Audio">Audio for the video.</param>
 public record Video(
-    [property: JsonPropertyName("id")] int Id,
-    [property: JsonPropertyName("basename")]
+    int Id,
     string Basename,
-    [property: JsonPropertyName("filename")]
     string Filename,
-    [property: JsonPropertyName("source")] VideoSource? Source,
-    [property: JsonPropertyName("overlap")]
+    VideoSource? Source,
     OverlapType Overlap,
-    [property: JsonPropertyName("link")] string Link,
-    [property: JsonPropertyName("nc")] bool Creditless,
-    [property: JsonPropertyName("audio")] Audio? Audio
+    string Link,
+    bool Creditless,
+    Audio? Audio
 );

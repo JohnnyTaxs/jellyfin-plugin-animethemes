@@ -1,7 +1,7 @@
 ---
 name: "AnimeThemes"
 guid: "086022b5-29fb-4f89-a298-3d595492a5ed"
-version: 8
+version: "8.1.0.0"
 targetAbi: "12.2.0.0"
 framework: "net10.0"
 overview: "Plugin for Jellyfin that fetches anime themes (OPs and EDs) from animethemes.moe"
@@ -15,8 +15,6 @@ owner: "JohnnyTaxs"
 artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
-  - feat: target Jellyfin 12.2 (.NET 10)
-  - fix: ForceSync now re-evaluates already populated items
-  - fix: failed or cancelled downloads no longer leave corrupt files behind
-  - fix: a single failing item no longer aborts the whole task
-  - fix: items sharing an AniDB ID are all processed
+  - fix: use the AnimeThemes GraphQL API; the deprecated JSON:API answers 503 to every request
+  - fix: retry transient API errors (429, 5xx, timeouts) with backoff and stay within the rate limit
+  - fix: an unavailable API logs one warning per run instead of an error with stack trace per chunk

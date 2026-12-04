@@ -1,10 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.AnimeThemes.Models;
 
 /// <summary>
-/// An anime theme entry API resource represents a version of an anime theme.
+/// An anime theme entry represents a version of an anime theme.
 ///
 /// For example, the ED theme of the Bakemonogatari anime has three anime theme entries to represent three versions.
 /// </summary>
@@ -15,13 +14,10 @@ namespace Jellyfin.Plugin.AnimeThemes.Models;
 /// <param name="Spoiler">Whether content is included that may spoil the viewer.</param>
 /// <param name="Videos">Videos for the entry.</param>
 public record AnimeThemeEntry(
-    [property: JsonPropertyName("id")] int Id,
-    [property: JsonPropertyName("version")]
+    int Id,
     int? Version,
-    [property: JsonPropertyName("episodes")]
     string? Episodes,
-    [property: JsonPropertyName("nsfw")] bool Nsfw,
-    [property: JsonPropertyName("spoiler")]
+    bool Nsfw,
     bool Spoiler,
-    [property: JsonPropertyName("videos")] Collection<Video> Videos
+    Collection<Video> Videos
 );
