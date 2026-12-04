@@ -1,12 +1,12 @@
 namespace Jellyfin.Plugin.AnimeThemes.Models;
 
 /// <summary>
-/// Contains a collection of well-known sites.
+/// Contains a collection of well-known sites, as named by the API's <c>ResourceSite</c> enum.
 /// </summary>
 public static class Sites
 {
     /// <summary>
     /// Site for AniDB.
     /// </summary>
-    public const string ANIDB = "aniDB";
+    public const string ANIDB = "ANIDB";
 }

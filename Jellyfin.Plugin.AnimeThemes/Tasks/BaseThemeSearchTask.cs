@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.AnimeThemes.Configuration;
+using Jellyfin.Plugin.AnimeThemes.Exceptions;
 using Jellyfin.Plugin.AnimeThemes.Models;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -78,10 +79,13 @@ public abstract class BaseThemeSearchTask
 
         // Get the anime objects in chunks
         var itemsWithAnime = new List<ItemWithAnime>();
-        foreach (var chunk in items
+        var chunks = items
             .Where(it => _downloader.ShouldUpdate(it, configuration))
-            .Chunk(ChunkSize))
+            .Chunk(ChunkSize)
+            .ToList();
+        for (var index = 0; index < chunks.Count; index++)
         {
+            var chunk = chunks[index];
             try
             {
                 await foreach (var itemWithAnime in _downloader.ResolveItems(chunk, configuration, cancellationToken).ConfigureAwait(false))
@@ -89,9 +93,23 @@ public abstract class BaseThemeSearchTask
                     itemsWithAnime.Add(itemWithAnime);
                 }
             }
+            catch (AnimeThemesApiException e)
+            {
+                // Every chunk sends the same query to the same API: when one fails after the retries, the others
+                // would too. One line per run, no stack trace, so a long outage does not flood the log.
+                var skipped = chunks.Skip(index).Sum(c => c.Length);
+                _logger.LogWarning(
+                    "AnimeThemes lookup stopped: {Reason}. Skipped {Skipped} of {Total} items ({Chunks} of {TotalChunks} chunks); the next run will try again",
+                    e.Message,
+                    skipped,
+                    chunks.Sum(c => c.Length),
+                    chunks.Count - index,
+                    chunks.Count);
+                break;
+            }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                // Don't let one failing API request abort the whole run.
+                // Don't let one failing chunk abort the whole run.
                 _logger.LogError(e, "Failed to look up a chunk of {Count} items -- skipping it", chunk.Length);
             }
         }

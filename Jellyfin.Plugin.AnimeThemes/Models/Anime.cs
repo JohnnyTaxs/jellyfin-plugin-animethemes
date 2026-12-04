@@ -1,21 +1,23 @@
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.AnimeThemes.Models;
 
 /// <summary>
-/// Represents an anime. Subset of <a href="https://api-docs.animethemes.moe/anime">anime</a>.
+/// Represents an anime, as returned by the AnimeThemes GraphQL API.
 /// </summary>
+/// <param name="Id">The primary key of the anime.</param>
+/// <param name="Name">The romaji title of the anime.</param>
+/// <param name="Slug">The URL slug of the anime.</param>
+/// <param name="Year">The premiere year of the anime.</param>
+/// <param name="Resources">External resources (AniDB, MAL, ...) linked to the anime.</param>
+/// <param name="Themes">OP and ED themes of the anime.</param>
 public record Anime(
-    [property: JsonPropertyName("id")] int Id,
-    [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("slug")] string Slug,
-    [property: JsonPropertyName("year")] int? Year,
-    [property: JsonPropertyName("resources")]
+    int Id,
+    string Name,
+    string Slug,
+    int? Year,
     Collection<Resource> Resources,
-    [property: JsonPropertyName("animethemes")]
     Collection<AnimeTheme> Themes
 )
 {
