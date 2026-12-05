@@ -15,6 +15,7 @@ public class PluginConfiguration : BasePluginConfiguration
         // set default options here
         DegreeOfParallelism = 1;
         ForceSync = false;
+        RelatedAnime = RelatedAnimeMode.None;
         IncludeLibraries = "^.*$";
         ExcludeLibraries = string.Empty;
 
@@ -50,6 +51,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets a value indicating whether the sync should enforce conformity.
     /// </summary>
     public bool ForceSync { get; set; }
+
+    /// <summary>
+    /// Gets or sets which other anime of the same AnimeThemes series (later seasons, movies...) add their themes to a
+    /// series in the library.
+    /// </summary>
+    public RelatedAnimeMode RelatedAnime { get; set; }
 
     /// <summary>
     /// Gets or sets a regex for libraries to consider.

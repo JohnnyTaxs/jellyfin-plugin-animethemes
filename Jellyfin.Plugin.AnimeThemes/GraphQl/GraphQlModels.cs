@@ -34,7 +34,19 @@ internal sealed record GqlAnime(
     [property: JsonPropertyName("year")] int? Year,
     [property: JsonPropertyName("title")] GqlTitle? Title,
     [property: JsonPropertyName("resourcesV2")] IReadOnlyList<GqlResource>? Resources,
-    [property: JsonPropertyName("themes")] IReadOnlyList<GqlTheme>? Themes);
+    [property: JsonPropertyName("themes")] IReadOnlyList<GqlTheme>? Themes,
+    [property: JsonPropertyName("format")] string? Format = null,
+    [property: JsonPropertyName("series")] GqlSeriesConnection? Series = null);
+
+internal sealed record GqlSeriesConnection(
+    [property: JsonPropertyName("nodes")] IReadOnlyList<GqlSeries>? Nodes);
+
+internal sealed record GqlSeries(
+    [property: JsonPropertyName("slug")] string? Slug,
+    [property: JsonPropertyName("anime")] GqlSeriesAnimeConnection? Anime);
+
+internal sealed record GqlSeriesAnimeConnection(
+    [property: JsonPropertyName("nodes")] IReadOnlyList<GqlAnime>? Nodes);
 
 internal sealed record GqlTitle(
     [property: JsonPropertyName("romaji")] string? Romaji);

@@ -79,13 +79,21 @@ public class AnimeThemesDownloader : IDisposable
     public bool HasAniDbId(BaseItem item) => TryGetAniDbId(item, out _);
 
     /// <summary>
+    /// Gets the AniDB ID of a series or movie.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <returns>The AniDB ID, or <c>null</c>.</returns>
+    public int? GetAniDbId(BaseItem item) => TryGetAniDbId(item, out var id) ? id : null;
+
+    /// <summary>
     /// Resolves a list of BaseItems to a list of BaseItems with their corresponding anime object.
     /// </summary>
     /// <param name="items">Chunk of items.</param>
     /// <param name="configuration">Plugin configuration to do some pre-filtering.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="libraryAniDbIds">AniDB IDs of all the library's items, so related anime that are items of their own are not added twice.</param>
     /// <returns>A filtered list of items to be processed with their corresponding anime.</returns>
-    public async IAsyncEnumerable<ItemWithAnime> ResolveItems(BaseItem[] items, PluginConfiguration configuration, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<ItemWithAnime> ResolveItems(BaseItem[] items, PluginConfiguration configuration, [EnumeratorCancellation] CancellationToken cancellationToken, IReadOnlySet<int>? libraryAniDbIds = null)
     {
         var itemsByAniDb = items.GroupBy(it =>
         {
@@ -99,6 +107,10 @@ public class AnimeThemesDownloader : IDisposable
 
         var animeByAniDb = await _api.FindByAniDbId(itemsByAniDb.Keys.Where(it => it != -1), cancellationToken).ConfigureAwait(false);
 
+        var related = configuration.RelatedAnime == RelatedAnimeMode.None
+            ? []
+            : await FindRelatedAnime(animeByAniDb, itemsByAniDb, configuration.RelatedAnime, libraryAniDbIds ?? itemsByAniDb.Keys.ToHashSet(), cancellationToken).ConfigureAwait(false);
+
         foreach (var entry in animeByAniDb)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -108,10 +120,80 @@ public class AnimeThemesDownloader : IDisposable
                 continue;
             }
 
+            var extra = related.GetValueOrDefault(entry.Key) ?? [];
             foreach (var item in itemsByAniDb[entry.Key])
             {
-                yield return new ItemWithAnime(item, new ReadOnlyCollection<Anime>(entry.Value));
+                // Later seasons belong to a series; a movie keeps only its own anime.
+                var anime = extra.Length > 0 && item.GetBaseItemKind() == BaseItemKind.Series ? [.. entry.Value, .. extra] : entry.Value;
+                yield return new ItemWithAnime(item, new ReadOnlyCollection<Anime>(anime));
             }
+        }
+    }
+
+    private async Task<Dictionary<int, Anime[]>> FindRelatedAnime(
+        Dictionary<int, Anime[]> animeByAniDb,
+        Dictionary<int, List<BaseItem>> itemsByAniDb,
+        RelatedAnimeMode mode,
+        IReadOnlySet<int> libraryAniDbIds,
+        CancellationToken cancellationToken)
+    {
+        var mains = animeByAniDb
+            .Where(e => e.Value.Length > 0 && itemsByAniDb[e.Key].Any(it => it.GetBaseItemKind() == BaseItemKind.Series))
+            .ToList();
+        var slugs = mains.SelectMany(e => e.Value).SelectMany(a => a.SeriesSlugs ?? []).Distinct(StringComparer.Ordinal).ToList();
+        if (slugs.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            var members = await _api.FindSeriesMembers(slugs, cancellationToken).ConfigureAwait(false);
+
+            var picks = new Dictionary<int, SeriesMember[]>();
+            foreach (var (aniDbId, anime) in mains)
+            {
+                var ownIds = anime.Select(a => a.Id).ToHashSet();
+                picks[aniDbId] = anime
+                    .SelectMany(a => RelatedAnimeSelector.Select(
+                        a,
+                        (a.SeriesSlugs ?? []).SelectMany(slug => members.GetValueOrDefault(slug) ?? []).Where(m => !ownIds.Contains(m.Id)),
+                        mode,
+                        libraryAniDbIds))
+                    .DistinctBy(m => m.Id)
+                    .ToArray();
+            }
+
+            var siblingAniDbIds = picks.Values.SelectMany(p => p).Select(m => m.AniDbId!.Value).Distinct().ToList();
+            var siblings = new Dictionary<int, Anime[]>();
+            foreach (var chunk in siblingAniDbIds.Chunk(AnimeThemesApi.MaxIdsPerRequest))
+            {
+                foreach (var (id, anime) in await _api.FindByAniDbId(chunk, cancellationToken).ConfigureAwait(false))
+                {
+                    siblings[id] = anime;
+                }
+            }
+
+            var result = new Dictionary<int, Anime[]>();
+            foreach (var (aniDbId, selected) in picks)
+            {
+                var anime = selected
+                    .SelectMany(m => (siblings.GetValueOrDefault(m.AniDbId!.Value) ?? []).Where(a => a.Id == m.Id))
+                    .ToArray();
+                if (anime.Length > 0)
+                {
+                    result[aniDbId] = anime;
+                    _logger.LogInformation("AniDB {AniDbId}: adding the themes of {Count} related anime: {Names}", aniDbId, anime.Length, anime.Select(a => a.Name));
+                }
+            }
+
+            return result;
+        }
+        catch (AnimeThemesApiException e)
+        {
+            // The items still get the themes of their own anime.
+            _logger.LogWarning("Related seasons skipped for {Count} items: {Reason}", mains.Count, e.Message);
+            return [];
         }
     }
 

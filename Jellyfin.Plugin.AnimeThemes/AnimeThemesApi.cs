@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -41,6 +42,13 @@ public sealed class AnimeThemesApi : IDisposable
     /// </summary>
     public const int MaxIdsPerRequest = 100;
 
+    /// <summary>
+    /// Most series queried in one request (aliases); checked against the live API's complexity limit.
+    /// </summary>
+    public const int MaxSeriesPerRequest = 20;
+
+    private const string SeriesMemberFields = "slug anime { nodes { id slug format year title { romaji } resourcesV2 { id site externalId } } }";
+
     // Depth 8 and well below the complexity limit of 200 for a chunk of 100 ids (checked against the live API).
     private const string FilterAnimeQuery = """
         query ($ids: [Int!]) {
@@ -48,8 +56,10 @@ public sealed class AnimeThemesApi : IDisposable
             id
             slug
             year
+            format
             title { romaji }
             resourcesV2 { id site externalId }
+            series { nodes { slug } }
             themes {
               id
               type
@@ -154,6 +164,55 @@ public sealed class AnimeThemesApi : IDisposable
         _logger.LogInformation("Of a total of {TotalCount} shows, we were able to find entries for {FinalCount} shows", idList.Length, animeByAniId.Count);
 
         return idList.ToDictionary(id => id, id => animeByAniId.GetValueOrDefault(id) ?? []);
+    }
+
+    /// <summary>
+    /// Finds the anime of AnimeThemes series (franchises), without their themes.
+    /// </summary>
+    /// <param name="slugs">Slugs of the series.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The members of each series found, by slug.</returns>
+    /// <exception cref="AnimeThemesApiException">The API is unavailable or refused the query.</exception>
+    public async ValueTask<Dictionary<string, SeriesMember[]>> FindSeriesMembers(IEnumerable<string> slugs, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, SeriesMember[]>(StringComparer.Ordinal);
+        foreach (var batch in slugs.Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).Chunk(MaxSeriesPerRequest))
+        {
+            // Slugs travel as variables, never inside the query text.
+            var variables = new Dictionary<string, object>();
+            var declarations = new List<string>();
+            var selections = new List<string>();
+            for (var i = 0; i < batch.Length; i++)
+            {
+                var name = string.Create(CultureInfo.InvariantCulture, $"s{i}");
+                variables[name] = batch[i];
+                declarations.Add($"${name}: String!");
+                selections.Add($"{name}: series(slug: ${name}) {{ {SeriesMemberFields} }}");
+            }
+
+            var query = $"query ({string.Join(", ", declarations)}) {{ {string.Join(" ", selections)} }}";
+            var data = await QueryAsync<Dictionary<string, GqlSeries?>>(query, variables, cancellationToken).ConfigureAwait(false);
+
+            foreach (var series in data.Values)
+            {
+                if (series?.Slug is not { } slug)
+                {
+                    continue;
+                }
+
+                result[slug] = (series.Anime?.Nodes ?? [])
+                    .Select(a => new SeriesMember(
+                        a.Id,
+                        a.Title?.Romaji ?? a.Slug ?? string.Empty,
+                        a.Format,
+                        a.Year,
+                        (a.Resources ?? []).FirstOrDefault(r => r.Site == Sites.ANIDB && r.ExternalId.HasValue)?.ExternalId))
+                    .ToArray();
+            }
+        }
+
+        _logger.LogDebug("Found the members of {Count} AnimeThemes series", result.Count);
+        return result;
     }
 
     /// <inheritdoc />
@@ -265,13 +324,20 @@ public sealed class AnimeThemesApi : IDisposable
                 new Collection<AnimeThemeEntry>((t.Theme.Entries ?? []).Select(ToEntry).ToList())))
             .ToList();
 
+        var seriesSlugs = (anime.Series?.Nodes ?? [])
+            .Select(s => s.Slug)
+            .OfType<string>()
+            .ToList();
+
         return new Anime(
             anime.Id,
             anime.Title?.Romaji ?? anime.Slug ?? string.Empty,
             anime.Slug ?? string.Empty,
             anime.Year,
             new Collection<Resource>(resources),
-            new Collection<AnimeTheme>(themes));
+            new Collection<AnimeTheme>(themes),
+            anime.Format,
+            seriesSlugs.AsReadOnly());
     }
 
     private static AnimeThemeEntry ToEntry(GqlEntry entry)

@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.AnimeThemes.Configuration;
+using Jellyfin.Plugin.AnimeThemes.Models;
+
+namespace Jellyfin.Plugin.AnimeThemes;
+
+/// <summary>
+/// Picks, among the anime of the same AnimeThemes series, the later entries of the same show.
+/// </summary>
+/// <remarks>
+/// An AnimeThemes series is a whole franchise: besides the seasons it holds spin-offs (Railgun next to Index,
+/// Vigilantes next to My Hero Academia), crossovers (Isekai Quartet) and remakes. A related anime is kept only when
+/// its romaji title starts with the base title of the library's anime (without season markers or subtitle), it
+/// premiered the same year or later, and its format is wanted by the mode. On 217 series of a real library this kept
+/// every later season and none of the spin-offs and crossovers listed above.
+/// </remarks>
+public static class RelatedAnimeSelector
+{
+    private static readonly TimeSpan _regexTimeout = TimeSpan.FromSeconds(1);
+
+    // Season markers at the end of a title: "2nd Season", "Season 2", "Part 2", "II", "2", "Final Season"...
+    private static readonly Regex _seasonMarker = new(
+        @"\s+((1st|2nd|3rd|[4-9]th|first|second|third|final)\s+(season|cour)\b.*|season\s*\d+.*|part\s*\d+.*|(ii|iii|iv|v|vi|[1-9])\s*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        _regexTimeout);
+
+    // A subtitle after ": ", "! " or "? ", and a trailing "!" or "?": "Mushoku Tensei: Isekai Ittara Honki Dasu".
+    private static readonly Regex _subtitle = new(@"([:!?]\s.*|[!?]+)$", RegexOptions.CultureInvariant, _regexTimeout);
+
+    private static readonly Regex _spaces = new(@"\s+", RegexOptions.CultureInvariant, _regexTimeout);
+
+    private static readonly HashSet<string> _seasonFormats = new(StringComparer.Ordinal) { "TV", "TV_SHORT" };
+
+    /// <summary>
+    /// Selects the members of the anime's series that are later entries of the same show.
+    /// </summary>
+    /// <param name="anime">The anime found for the library item.</param>
+    /// <param name="members">The members of the anime's series.</param>
+    /// <param name="mode">Which kinds of entries to keep.</param>
+    /// <param name="libraryAniDbIds">AniDB IDs of all the library's items: those have their own themes already.</param>
+    /// <returns>The related anime to add, each once.</returns>
+    public static IEnumerable<SeriesMember> Select(Anime anime, IEnumerable<SeriesMember> members, RelatedAnimeMode mode, IReadOnlySet<int> libraryAniDbIds)
+    {
+        if (mode == RelatedAnimeMode.None)
+        {
+            return [];
+        }
+
+        var prefix = BaseTitle(anime.Name);
+        if (prefix.Length == 0)
+        {
+            return [];
+        }
+
+        return members
+            .Where(m => m.Id != anime.Id)
+            .Where(m => m.AniDbId is { } id && !libraryAniDbIds.Contains(id))
+            .Where(m => mode == RelatedAnimeMode.LaterSeasonsAndSpecials || (m.Format is { } format && _seasonFormats.Contains(format)))
+            .Where(m => anime.Year is not { } year || m.Year is not { } memberYear || memberYear >= year)
+            .Where(m => Normalize(m.Name).StartsWith(prefix, StringComparison.Ordinal))
+            .DistinctBy(m => m.Id);
+    }
+
+    /// <summary>
+    /// Gets the part of a title shared by all the seasons of a show: lower case, without season marker and subtitle.
+    /// </summary>
+    /// <param name="title">A romaji title.</param>
+    /// <returns>The base title.</returns>
+    public static string BaseTitle(string title)
+    {
+        var withoutSeason = _seasonMarker.Replace(Normalize(title), string.Empty).Trim();
+        var withoutSubtitle = _subtitle.Replace(withoutSeason, string.Empty).Trim();
+
+        // "IS: Infinite Stratos" would become "is", a prefix of too many titles: keep the subtitle then.
+        return withoutSubtitle.Length >= 4 || withoutSubtitle.Length == withoutSeason.Length ? withoutSubtitle : withoutSeason;
+    }
+
+    private static string Normalize(string title) => _spaces.Replace(title.Trim(), " ").ToLowerInvariant();
+}

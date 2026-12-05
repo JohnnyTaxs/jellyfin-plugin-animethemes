@@ -95,6 +95,7 @@ public abstract class BaseThemeSearchTask
             _logger.LogInformation("Skipping {Count} items that already have themes (\"Enforce conformity\" re-checks them)", satisfied);
         }
 
+        var libraryAniDbIds = items.Select(_downloader.GetAniDbId).OfType<int>().ToHashSet();
         var itemsWithAnime = new List<ItemWithAnime>();
         var chunks = toUpdate
             .Chunk(ChunkSize)
@@ -105,7 +106,7 @@ public abstract class BaseThemeSearchTask
             var chunk = chunks[index];
             try
             {
-                await foreach (var itemWithAnime in _downloader.ResolveItems(chunk, configuration, cancellationToken).ConfigureAwait(false))
+                await foreach (var itemWithAnime in _downloader.ResolveItems(chunk, configuration, cancellationToken, libraryAniDbIds).ConfigureAwait(false))
                 {
                     itemsWithAnime.Add(itemWithAnime);
                 }
