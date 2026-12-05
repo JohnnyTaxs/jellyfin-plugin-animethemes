@@ -31,6 +31,11 @@ public class MediaTypeConfiguration
     public bool IgnoreThemesWithCredits { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether to download every version (v1, v2, ...) of a theme instead of the best one.
+    /// </summary>
+    public bool AllVersions { get; set; }
+
+    /// <summary>
     /// Gets or sets the volume setting.
     /// </summary>
     public double Volume { get; set; }

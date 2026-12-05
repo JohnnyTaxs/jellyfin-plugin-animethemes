@@ -1,5 +1,19 @@
 # Changelog
 
+## 8.2.0 - Safer cleanup, theme versions
+
+Ideas taken from the fork by MrGameVlogger (GPL v3, like this one), rewritten for this code base.
+
+- With "Enforce conformity", obsolete theme files are removed only after the new ones downloaded: a failed download
+  (CDN error, ffmpeg error) keeps the existing themes until the next run, instead of leaving the item without themes.
+- A file or folder that cannot be listed or deleted, or a failed metadata refresh, is a warning for that item, no
+  longer an error that ends it; a failed download that was already retried is one line without stack trace.
+- New option per media type, "Download every version of a theme": every version (v1, v2, ...) of each theme instead of
+  the best one. Versions that share an audio track download it once. With the option off, ties now go to v1.
+- The task logs the items it skips: without an AniDB id, already with themes (when "Enforce conformity" is off), not
+  on AnimeThemes, and for each item when AnimeThemes has no theme or none matches the filters.
+- README: the licence is the GNU GPL v3 (it said MIT).
+
 ## 8.1.0 - AnimeThemes GraphQL API
 
 The AnimeThemes JSON:API (`api.animethemes.moe`) was deprecated in July 2026 and has answered 503 to every request since

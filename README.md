@@ -14,7 +14,7 @@ It exists to:
 - **Run its own release channel.** Releases and the plugin manifest are published from this repository, so installing and updating don't depend on upstream's release schedule.
 - **Fix reliability problems** in the download pipeline (see the [changelog](CHANGELOG.md)), such as ForceSync not re-checking existing items, corrupt files left behind by failed downloads, and one failing item aborting the whole scheduled task.
 
-Credit for the original plugin goes to EusthEnoptEron and its contributors. The code is still MIT licensed.
+Credit for the original plugin goes to EusthEnoptEron and its contributors. The code is licensed under the GNU GPL v3, like upstream (see [LICENSE](LICENSE)).
 
 ## How to use
 
@@ -48,6 +48,7 @@ Requires Jellyfin 12.2 or newer.
 | Ignore themes with credits              | Whether to skip themes with credits in them. Useful for video downloads.                                  |
 | Ignore OP themes                        | Use this to control whether OPs are considered.                                                           |
 | Ignore ED themes                        | Use this to control whether EDs are considered.                                                           |
+| Download every version of a theme      | Some themes have several versions (v1, v2: other footage or cut). Off: only the best one per theme.       |
 | Fetch type                              | Determines if you want all distinct themes, only the best match, or none at all.                          |
 | Volume                                  | The desired volume, which will be baked in. For videos, 0 will result in the audio channel being removed. |
 
