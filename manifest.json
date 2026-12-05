@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "3b9e43e295c20a7d7773c0891077f65c",
+        "changelog": "- fix: theme folders and files take the permissions of the series' or season's folder (shared group can manage them)",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.3.1/animethemes_8.3.1.0.zip",
+        "timestamp": "2026-12-05T16:08:02Z",
+        "version": "8.3.1.0"
+      },
+      {
         "checksum": "e03f00dcfd685e5bb8ecb762e0cc0731",
         "changelog": "- feat: themes per season: each season gets its own themes in its folder, found by the season's AniList id",
         "targetAbi": "12.2.0.0",
