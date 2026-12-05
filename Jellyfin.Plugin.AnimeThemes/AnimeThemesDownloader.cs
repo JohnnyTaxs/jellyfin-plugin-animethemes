@@ -16,8 +16,11 @@ using Jellyfin.Plugin.AnimeThemes.Configuration;
 using Jellyfin.Plugin.AnimeThemes.Exceptions;
 using Jellyfin.Plugin.AnimeThemes.Models;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 using MediaType = Jellyfin.Plugin.AnimeThemes.Models.MediaType;
 using Video = Jellyfin.Plugin.AnimeThemes.Models.Video;
@@ -45,6 +48,8 @@ public class AnimeThemesDownloader : IDisposable
     private readonly AnimeThemesApi _api;
     private readonly ILogger<AnimeThemesDownloader> _logger;
     private readonly IMediaEncoder _mediaEncoder;
+    private readonly Func<Guid, BaseItem?> _loadItem;
+    private readonly Func<BaseItem, CancellationToken, Task> _refreshThemes;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeThemesDownloader"/> class.
@@ -52,12 +57,41 @@ public class AnimeThemesDownloader : IDisposable
     /// <param name="mediaEncoder">Media Encoder to convert OGG files.</param>
     /// <param name="clientFactory">Client factory.</param>
     /// <param name="logger">Logger.</param>
-    public AnimeThemesDownloader(IMediaEncoder mediaEncoder, IHttpClientFactory clientFactory, ILogger<AnimeThemesDownloader> logger)
+    /// <param name="libraryManager">Library manager, to reload an item before its themes are registered.</param>
+    /// <param name="fileSystem">File system, for the directory service of the themes' refresh.</param>
+    public AnimeThemesDownloader(IMediaEncoder mediaEncoder, IHttpClientFactory clientFactory, ILogger<AnimeThemesDownloader> logger, ILibraryManager libraryManager, IFileSystem fileSystem)
+        : this(
+            mediaEncoder,
+            clientFactory,
+            logger,
+            id => libraryManager.GetItemById(id),
+            (item, ct) => item.RefreshMetadata(
+                new MetadataRefreshOptions(new DirectoryService(fileSystem))
+                {
+                    // Only the item's extras (theme-music, backdrops) are re-read; no metadata provider, no image runs.
+                    MetadataRefreshMode = MetadataRefreshMode.None,
+                    ImageRefreshMode = MetadataRefreshMode.None,
+                },
+                ct))
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AnimeThemesDownloader"/> class.
+    /// </summary>
+    /// <param name="mediaEncoder">Media Encoder to convert OGG files.</param>
+    /// <param name="clientFactory">Client factory.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="loadItem">Loads the current state of an item from the library.</param>
+    /// <param name="refreshThemes">Makes Jellyfin re-read an item's theme files and save the item.</param>
+    internal AnimeThemesDownloader(IMediaEncoder mediaEncoder, IHttpClientFactory clientFactory, ILogger<AnimeThemesDownloader> logger, Func<Guid, BaseItem?> loadItem, Func<BaseItem, CancellationToken, Task> refreshThemes)
     {
         _mediaEncoder = mediaEncoder;
         _logger = logger;
         _client = clientFactory.CreateClient(DownloadClientName);
         _api = new AnimeThemesApi(clientFactory, logger);
+        _loadItem = loadItem;
+        _refreshThemes = refreshThemes;
     }
 
     /// <summary>
@@ -98,14 +132,7 @@ public class AnimeThemesDownloader : IDisposable
         var removed = CleanDirectory(item, MediaType.Audio, []) | CleanDirectory(item, MediaType.Video, []);
         if (removed)
         {
-            try
-            {
-                await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
-            }
+            await RegisterThemesAsync(item, cancellationToken).ConfigureAwait(false);
         }
 
         return removed;
@@ -274,19 +301,40 @@ public class AnimeThemesDownloader : IDisposable
         if (videoChanged || audioChanged)
         {
             _logger.LogInformation("[{Id}] Saving metadata", item.Id);
-            try
-            {
-                await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                // The files are in place; Jellyfin picks them up at its next scan.
-                _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
-            }
+            await RegisterThemesAsync(item, cancellationToken).ConfigureAwait(false);
         }
         else
         {
             _logger.LogInformation("[{Id}] Finished without changes", item.Id);
+        }
+    }
+
+    /// <summary>
+    /// Makes Jellyfin pick up the theme files written for an item.
+    /// </summary>
+    /// <remarks>
+    /// The item was loaded when the run started, possibly an hour ago, and Jellyfin saves the whole instance it refreshes:
+    /// refreshing that copy wrote back metadata another refresh had replaced in the meantime (2026-12-05: AnimeMultiSource
+    /// had removed HTML from 22 overviews at 14:01, this task saved the old copies at 14:11). So the item is reloaded right
+    /// before, and only its extras are re-read: no metadata provider and no image refresh runs.
+    /// </remarks>
+    private async Task RegisterThemesAsync(BaseItem item, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var current = _loadItem(item.Id);
+            if (current is null)
+            {
+                _logger.LogInformation("[{Id}] No longer in the library; its themes are picked up at the next scan", item.Id);
+                return;
+            }
+
+            await _refreshThemes(current, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The files are in place; Jellyfin picks them up at its next scan.
+            _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
         }
     }
 

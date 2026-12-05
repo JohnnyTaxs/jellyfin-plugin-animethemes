@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.3.2 - No stale metadata after a run
+
+- The task loads the series and seasons when it starts, and registered the new theme files by refreshing that copy,
+  up to an hour later. Jellyfin saves the whole instance it refreshes, so the run wrote back metadata another refresh
+  had replaced in the meantime: on 2026-12-05 AnimeMultiSource 1.3.0.0 removed HTML from 22 overviews at 14:01 and
+  this task restored the old ones at 14:11-14:13. The item is now reloaded from the library right before, and only
+  its extras (theme-music, backdrops) are re-read: no metadata provider and no image refresh runs any more.
+
 ## 8.3.1 - Permissions of theme folders
 
 - Jellyfin's container writes with umask 022, so new `theme-music` and `backdrops` folders were `rwxr-xr-x` even in a

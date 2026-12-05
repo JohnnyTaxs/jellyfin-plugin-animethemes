@@ -1,7 +1,7 @@
 ---
 name: "AnimeThemes"
 guid: "086022b5-29fb-4f89-a298-3d595492a5ed"
-version: "8.3.1.0"
+version: "8.3.2.0"
 targetAbi: "12.2.0.0"
 framework: "net10.0"
 overview: "Plugin for Jellyfin that fetches anime themes (OPs and EDs) from animethemes.moe"
@@ -15,4 +15,4 @@ owner: "JohnnyTaxs"
 artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
-  - fix: theme folders and files take the permissions of the series' or season's folder (shared group can manage them)
+  - fix: registering new themes no longer writes back metadata that another refresh replaced during the run
