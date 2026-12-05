@@ -51,6 +51,15 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 - Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
   a `GET` works.
 - Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.
+- The original plugin (`EusthEnoptEron/jellyfin-plugin-animethemes`, Jellyfin 10.11, still on the dead JSON:API) has
+  had no maintainer activity since 2026-02; PRs from September are unanswered. Issue #50 there (2026-12-05) explains
+  the 503s and points users to this fork; contributing more waits on a reply.
+- Season ids come from the owner's AnimeMultiSource fork (`~/development/jellyfin-plugin-AnimeMultiSource`): with its
+  anime-lists API off (owner's privacy choice), 1.2.0.2+ maps seasons from Fribb (TVDB id + TVDB season). Wrong
+  season ids there mean wrong themes per season here; a check of all seasons against AniList air dates found 33 wrong
+  on 2026-12-05, all fixed.
+- Theme folders and files take the item folder's permissions (8.3.1): the share is `drwxrws---` group `media`, and
+  Jellyfin writes with umask 022.
 
 ## Logs on phoenix
 
