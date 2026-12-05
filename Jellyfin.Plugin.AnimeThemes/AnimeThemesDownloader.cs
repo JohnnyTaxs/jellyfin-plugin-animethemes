@@ -491,7 +491,8 @@ public class AnimeThemesDownloader : IDisposable
         var path = Path.Combine(item.ContainingFolderPath, relativePath);
         if (File.Exists(path))
         {
-            // Nothing to do
+            // Nothing to download; files and folders written by older versions get the folder's permissions.
+            AlignPermissions(item.ContainingFolderPath, path);
             return DownloadResult.Exists;
         }
 
@@ -581,6 +582,7 @@ public class AnimeThemesDownloader : IDisposable
             }
 
             File.Move(tempOutput, path, overwrite: true);
+            AlignPermissions(item.ContainingFolderPath, path);
             _logger.LogInformation("[{Id}] Successfully downloaded theme: {Path}", item.Id, path);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -605,6 +607,64 @@ public class AnimeThemesDownloader : IDisposable
         }
 
         return DownloadResult.Downloaded;
+    }
+
+    /// <summary>
+    /// Gives a theme folder the permissions of the item's folder, and a theme file the same without execute bits.
+    /// </summary>
+    /// <remarks>
+    /// Jellyfin's container runs with umask 022, so a new theme-music or backdrops folder would be rwxr-xr-x even in a
+    /// library whose folders are rwxrws--- for a shared group (the owner's NAS share): the group could not change or
+    /// delete the themes. Only what this process owns can be changed; anything else is left alone. Not on Windows.
+    /// </remarks>
+    /// <param name="itemFolder">The series', season's or movie's folder.</param>
+    /// <param name="file">A theme file inside one of the item's theme folders.</param>
+    internal void AlignPermissions(string itemFolder, string file)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            const UnixFileMode Permissions = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+            const UnixFileMode Execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+
+            var parentMode = File.GetUnixFileMode(itemFolder);
+            var folderMode = parentMode & (Permissions | UnixFileMode.SetGroup);
+            var fileMode = parentMode & Permissions & ~Execute;
+
+            SetMode(Path.GetDirectoryName(file)!, folderMode);
+            SetMode(file, fileMode);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug("Cannot read the permissions of {Folder}: {Message}", itemFolder, e.Message);
+        }
+    }
+
+    private void SetMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.GetUnixFileMode(path) != mode)
+            {
+                File.SetUnixFileMode(path, mode);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Owned by someone else (an older version, the user): not ours to change.
+            _logger.LogDebug("Cannot set the permissions of {Path}: {Message}", path, e.Message);
+        }
     }
 
     private bool IsSatisfied(BaseItem item, PluginConfiguration configuration)
