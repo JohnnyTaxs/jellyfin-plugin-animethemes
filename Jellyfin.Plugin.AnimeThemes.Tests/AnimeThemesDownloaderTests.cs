@@ -37,9 +37,9 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
     private static AnimeTheme Theme(int id, ThemeType type, params AnimeThemeEntry[] entries)
         => new(id, type, id, null, $"{type}{id}", new Collection<AnimeThemeEntry>(entries));
 
-    private static AnimeThemeEntry Entry(int id, int version, string videoName, string audioName, VideoSource source = VideoSource.BD)
+    private static AnimeThemeEntry Entry(int id, int version, string videoName, string audioName, VideoSource source = VideoSource.BD, OverlapType overlap = OverlapType.None)
         => new(id, version, null, false, false, new Collection<Video>([
-            new Video(id, videoName + ".webm", videoName, source, OverlapType.None, $"https://v.test/{videoName}.webm", true,
+            new Video(id, videoName + ".webm", videoName, source, overlap, $"https://v.test/{videoName}.webm", true,
                 new Audio(id, audioName + ".ogg", audioName, "audio/ogg", $"https://a.test/{audioName}.ogg"))
         ]));
 
@@ -218,6 +218,44 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
         await downloader.HandleAsync(series, [anime], Config(forceSync: false, FetchType.None, FetchType.Single), CancellationToken.None);
 
         Assert.Equal(["Show-OP1v2__40.webm"], Names(VideoFolder));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransitionsFillInOnlyWhenAskedAndNothingElseIsLeft(bool fallback)
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries();
+
+        var config = Config(forceSync: true, FetchType.All, FetchType.None);
+        config.AudioSettings.IgnoreOverlapping = true;
+        config.AudioSettings.TransitionsAsFallback = fallback;
+        var anime = OneAnime(
+            Theme(1, ThemeType.OP, Entry(11, 1, "Show-OP1", "Show-OP1", overlap: OverlapType.Transition)),
+            Theme(2, ThemeType.ED, Entry(21, 1, "Show-ED1", "Show-ED1", overlap: OverlapType.Over)));
+        await downloader.HandleAsync(series, [anime], config, CancellationToken.None);
+
+        Assert.Equal(fallback ? ["Show-OP1__40.mp3"] : [], Names(MusicFolder));
+    }
+
+    [Fact]
+    public async Task TransitionsDoNotFillInWhenAThemeWithoutOverlapIsThere()
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries();
+
+        var config = Config(forceSync: true, FetchType.All, FetchType.None);
+        config.AudioSettings.IgnoreOverlapping = true;
+        config.AudioSettings.TransitionsAsFallback = true;
+        var anime = OneAnime(
+            Theme(1, ThemeType.OP, Entry(11, 1, "Show-OP1", "Show-OP1")),
+            Theme(2, ThemeType.ED, Entry(21, 1, "Show-ED1", "Show-ED1", overlap: OverlapType.Transition)));
+        await downloader.HandleAsync(series, [anime], config, CancellationToken.None);
+
+        Assert.Equal(["Show-OP1__40.mp3"], Names(MusicFolder));
     }
 
     [Fact]

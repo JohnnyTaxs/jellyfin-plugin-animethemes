@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.4.0 - Transitions as a fallback
+
+- New option per media type, "If nothing is left, use themes that fade into the episode" (off by default). With
+  "Ignore themes that overlap with episode", an anime whose themes on AnimeThemes are all transitions (TRANS: a few
+  seconds of the episode at the start or end) got no theme at all: The Iceblade Sorcerer Shall Rule the World has
+  only TRANS versions. With the option on, such an item takes the transitions; versions with the episode over the
+  theme (OVER) are still ignored, and an item with at least one theme that passes the filters keeps only those.
+
 ## 8.3.2 - No stale metadata after a run
 
 - The task loads the series and seasons when it starts, and registered the new theme files by refreshing that copy,

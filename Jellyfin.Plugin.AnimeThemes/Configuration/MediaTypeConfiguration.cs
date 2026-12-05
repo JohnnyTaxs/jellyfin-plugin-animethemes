@@ -16,6 +16,13 @@ public class MediaTypeConfiguration
     public bool IgnoreOverlapping { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether, with <see cref="IgnoreOverlapping"/>, an item that would get no theme at
+    /// all takes the versions that fade into the episode (transitions) instead. Versions with the episode over the theme
+    /// are still ignored.
+    /// </summary>
+    public bool TransitionsAsFallback { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether to ignore ED themes.
     /// </summary>
     public bool IgnoreEDs { get; set; }

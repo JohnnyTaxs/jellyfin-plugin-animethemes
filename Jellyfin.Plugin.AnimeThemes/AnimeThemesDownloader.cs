@@ -351,12 +351,26 @@ public class AnimeThemesDownloader : IDisposable
         // season only fills in when the item's own anime has no theme that passes the filters. OrderBy is stable,
         // so equally rated themes keep AnimeThemes' order (OP1 before ED1).
         var ownAniDbId = GetAniDbId(item);
-        var rated = anime
-            .SelectMany(it => GetBestThemes(it, settings).Select(theme => (Own: it.AniDbId == ownAniDbId, Theme: theme)))
+        List<FlattenedTheme> Rated(bool allowTransitions) => anime
+            .SelectMany(it => GetBestThemes(it, settings, allowTransitions).Select(theme => (Own: it.AniDbId == ownAniDbId, Theme: theme)))
             .OrderBy(it => it.Own ? 0 : 1)
             .ThenBy(it => Rate(it.Theme))
             .Select(it => it.Theme)
             .ToList();
+
+        var rated = Rated(allowTransitions: false);
+
+        // Some anime have only versions that fade into the episode (TRANS): with "Ignore overlapping" the item would
+        // get no theme at all (The Iceblade Sorcerer Shall Rule the World, 2026-12-05). When asked, those fill in, but
+        // only for an item left without any theme; versions with the episode over the theme (OVER) never do.
+        if (rated.Count == 0 && settings.IgnoreOverlapping && settings.TransitionsAsFallback)
+        {
+            rated = Rated(allowTransitions: true);
+            if (rated.Count > 0)
+            {
+                _logger.LogInformation("[{Id}] {Type}: no theme without overlap, using the ones that fade into the episode", item.Id, type);
+            }
+        }
 
         // One file per theme (its best video, the first version on a tie), or one per version of the theme when
         // asked for. The version only breaks ties inside a theme, never between themes.
@@ -749,12 +763,15 @@ public class AnimeThemesDownloader : IDisposable
     /// </summary>
     /// <param name="anime">The anime in question.</param>
     /// <param name="settings">The configuration that sets the rules.</param>
+    /// <param name="allowTransitions">Whether versions that fade into the episode pass "Ignore overlapping".</param>
     /// <returns>A filtered and sorted and flattened enumerable of themes.</returns>
-    private IEnumerable<FlattenedTheme> GetBestThemes(Anime anime, MediaTypeConfiguration settings)
+    private IEnumerable<FlattenedTheme> GetBestThemes(Anime anime, MediaTypeConfiguration settings, bool allowTransitions)
     {
         return (anime.Themes ?? []).SelectMany(theme => theme.Entries.SelectMany(entry => entry.Videos.Select(video => Wrap(theme, entry, video))))
             .OrderBy(Rate)
-            .Where(it => !settings.IgnoreOverlapping || it.Video.Overlap == OverlapType.None)
+            .Where(it => !settings.IgnoreOverlapping
+                || it.Video.Overlap == OverlapType.None
+                || (allowTransitions && it.Video.Overlap == OverlapType.Transition))
             .Where(it => !settings.IgnoreThemesWithCredits || it.Video.Creditless)
             .Where(it => !settings.IgnoreEDs || it.Theme.Type != ThemeType.ED)
             .Where(it => !settings.IgnoreOPs || it.Theme.Type != ThemeType.OP);
