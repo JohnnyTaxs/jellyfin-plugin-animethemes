@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -9,7 +10,9 @@ using Jellyfin.Plugin.AnimeThemes.Configuration;
 using Jellyfin.Plugin.AnimeThemes.Exceptions;
 using Jellyfin.Plugin.AnimeThemes.Models;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AnimeThemes.Tasks;
@@ -175,7 +178,99 @@ public abstract class BaseThemeSearchTask
             }
         }).ConfigureAwait(false);
 
+        await ProcessSeasonsAsync(applicable, itemsWithAnime, configuration, cancellationToken).ConfigureAwait(false);
+
         _logger.LogInformation("Ending theme search ({Count})", count);
+    }
+
+    /// <summary>
+    /// Gives each season its own themes (option "Themes per season"), or removes them when the option is off and
+    /// "Enforce conformity" is on.
+    /// </summary>
+    private async Task ProcessSeasonsAsync(List<BaseItem> applicable, List<ItemWithAnime> itemsWithAnime, PluginConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (!configuration.SeasonThemes && !configuration.ForceSync)
+        {
+            return;
+        }
+
+        // @formatter:off
+        var seasons = _libraryManager.GetItemList(
+            new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.Season],
+                IsVirtualItem = false,
+                Recursive = true,
+            },
+            applicable).OfType<Season>().Where(s => !string.IsNullOrEmpty(s.Path)).ToList();
+        // @formatter:on
+
+        if (!configuration.SeasonThemes)
+        {
+            var cleaned = 0;
+            foreach (var season in seasons)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (await _downloader.RemoveManagedThemes(season, cancellationToken).ConfigureAwait(false))
+                {
+                    cleaned++;
+                }
+            }
+
+            if (cleaned > 0)
+            {
+                _logger.LogInformation("Themes per season are off: removed the season themes of {Count} seasons", cleaned);
+            }
+
+            return;
+        }
+
+        var infos = seasons.Select(s => new SeasonInfo(
+                s.Id,
+                s.SeriesId,
+                s.IndexNumber,
+                s.TryGetProviderId("AniList", out var raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null))
+            .ToList();
+        var withId = infos.Where(i => i.AniListId.HasValue).ToList();
+        _logger.LogInformation("Themes per season: {Count} of {Total} seasons have an AniList id", withId.Count, infos.Count);
+
+        Dictionary<int, Anime[]> animeByAniList;
+        try
+        {
+            animeByAniList = await _downloader.FindByAniListIds(withId.Select(i => i.AniListId!.Value), cancellationToken).ConfigureAwait(false);
+        }
+        catch (AnimeThemesApiException e)
+        {
+            _logger.LogWarning("Themes per season skipped this run: {Reason}", e.Message);
+            return;
+        }
+
+        var seriesOwnAnimeIds = itemsWithAnime
+            .Where(it => it.Item is Series)
+            .GroupBy(it => it.Item.Id)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlySet<int>)g.SelectMany(it => it.Anime.Where(a => a.AniDbId == _downloader.GetAniDbId(it.Item))).Select(a => a.Id).ToHashSet());
+
+        var byId = seasons.ToDictionary(s => s.Id);
+        var plan = SeasonThemePlanner.Plan(withId, animeByAniList, seriesOwnAnimeIds)
+            .Where(p => _downloader.NeedsThemes(byId[p.SeasonId], configuration))
+            .ToList();
+        _logger.LogInformation("Themes per season: {Count} seasons get themes of their own", plan.Count);
+
+        var parallelism = Math.Clamp(configuration.DegreeOfParallelism, 1, 32);
+        await Parallel.ForEachAsync(plan, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = parallelism }, async (entry, ct) =>
+        {
+            var season = byId[entry.SeasonId];
+            try
+            {
+                await _downloader.HandleAsync(season, entry.Anime, configuration, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                _logger.LogError(e, "[{Id}] Failed to process {Series} {Name}", season.Id, season.SeriesName, season.Name);
+            }
+        }).ConfigureAwait(false);
     }
 
     private List<BaseItem> GetApplicableItems(PluginConfiguration configuration)

@@ -43,6 +43,7 @@ Requires Jellyfin 12.2 or newer.
 | Degree of parallelism                   | How many items should be downloaded in parallel. Default is set to 1 to go easy on the servers.           |
 | Enforce conformity                      | Check every item on each run and add/remove themes so they match the configuration (e.g. after changing volume or fetch type). Only files created by this plugin (`<name>__<volume>.mp3/.webm`) are ever deleted. |
 | Themes of other seasons                 | Series usually carry the AniDB id of their first season. Also add the themes of the show's later TV seasons, or of its later seasons, movies, OVAs and specials. Spin-offs and crossovers stay out. |
+| Themes per season                       | Each season gets its own themes in its folder, found by the season's AniList id; Jellyfin plays them on the season and its episodes. |
 | Included / excluded libraries           | Case-insensitive regular expressions matched against library names. Excluded wins over included.          |
 | Series / Movies tabs                    | Audio and video settings below can be configured separately for series and movies.                        |
 | Ignore themes that overlap with episode | Some shows transition into their themes. Use this setting to filter those themes out.                     |

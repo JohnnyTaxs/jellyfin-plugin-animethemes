@@ -19,9 +19,11 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 
 ## Building and testing on the MacBook Air
 
-- Only the .NET 11 SDK is installed; CI uses 10.0.x. It builds `net10.0` fine, but its analyzers are stricter (CA1860
-  etc. with `TreatWarningsAsErrors`): fix those, they are valid on 10 too.
-- Tests need a runtime: `DOTNET_ROLL_FORWARD=Major dotnet test Jellyfin.Plugin.AnimeThemes.Tests/Jellyfin.Plugin.AnimeThemes.Tests.csproj`.
+- CI builds with .NET 10.0.x. Use Homebrew's SDK 10 (`dotnet@10`, keg-only, since 2026-12-05) to get CI's analyzers:
+  `export DOTNET_ROOT=/opt/homebrew/opt/dotnet@10/libexec; D=/opt/homebrew/opt/dotnet@10/bin/dotnet;
+  $D test Jellyfin.Plugin.AnimeThemes.Tests/Jellyfin.Plugin.AnimeThemes.Tests.csproj`. The default `dotnet` is SDK 11:
+  it needs `DOTNET_ROLL_FORWARD=Major` for the tests and its analyzers flag more than 10.0.x (fix those, they are
+  valid on 10 too).
 - A live check against the real API: a file-based app (`dotnet run live.cs`) in the scratchpad with
   `#:project <path of the plugin csproj>`, `#:property RollForward=Major`, `#:property PublishAot=false` and
   `#:property JsonSerializerIsReflectionEnabledByDefault=true` (file-based apps disable reflection JSON by default).
@@ -39,6 +41,13 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   `FindSeriesMembers` reads up to 20 series per request with aliases (`s0: series(slug: $s0)`, slugs as variables),
   then the chosen siblings' themes come from `filterAnimeByExternalSite` by their AniDB ids. `RelatedAnimeSelector`
   decides (prefix of the base title, year, format, not a library item); `series.anime` is not paginated (Gundam: 49).
+- Themes per season (8.3.0, option `SeasonThemes`): seasons carry AniList and MAL ids, not AniDB (owner's library,
+  2026-12-05: 391/398 AniList); `FindByExternalId(Sites.ANILIST, ...)`, `SeasonThemePlanner` skips season 1 (the
+  series' own anime). Jellyfin 12.4 plays a season's own `theme-music`/`backdrops` on the season and its episodes
+  (`/Items/{id}/ThemeSongs?inheritFromParent=false`, verified on Laid-Back Camp S2), the series' elsewhere.
+- The owner's Jellyfin: `https://jellyfin.tassoni.net`; an API key only through the secret card (`JELLYFIN_API_KEY`).
+  The media are NFS from TrueNAS (`/mnt/vault/media/anime` → phoenix `/mnt/media/anime` → container `/media/anime`);
+  user `ronny` on phoenix writes there but has no Docker access.
 - Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
   a `GET` works.
 - Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.

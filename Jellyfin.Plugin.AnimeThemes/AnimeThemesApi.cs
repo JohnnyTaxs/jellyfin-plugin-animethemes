@@ -51,8 +51,8 @@ public sealed class AnimeThemesApi : IDisposable
 
     // Depth 8 and well below the complexity limit of 200 for a chunk of 100 ids (checked against the live API).
     private const string FilterAnimeQuery = """
-        query ($ids: [Int!]) {
-          filterAnimeByExternalSite(site: ANIDB, id: $ids) {
+        query ($site: ResourceSite!, $ids: [Int!]) {
+          filterAnimeByExternalSite(site: $site, id: $ids) {
             id
             slug
             year
@@ -134,11 +134,22 @@ public sealed class AnimeThemesApi : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A dictionary with an entry for each passed <paramref name="ids"/>.</returns>
     /// <exception cref="AnimeThemesApiException">The API is unavailable or refused the query.</exception>
-    public async ValueTask<Dictionary<int, Anime[]>> FindByAniDbId(IEnumerable<int> ids, CancellationToken cancellationToken = default)
+    public ValueTask<Dictionary<int, Anime[]>> FindByAniDbId(IEnumerable<int> ids, CancellationToken cancellationToken = default)
+        => FindByExternalId(Sites.ANIDB, ids, cancellationToken);
+
+    /// <summary>
+    /// Finds anime with all their themes by their IDs on an external site (AniDB, AniList, MAL).
+    /// </summary>
+    /// <param name="site">The site, as named by the API's <c>ResourceSite</c> enum (see <see cref="Sites"/>).</param>
+    /// <param name="ids">IDs on that site, at most <see cref="MaxIdsPerRequest"/>.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A dictionary with an entry for each passed <paramref name="ids"/>.</returns>
+    /// <exception cref="AnimeThemesApiException">The API is unavailable or refused the query.</exception>
+    public async ValueTask<Dictionary<int, Anime[]>> FindByExternalId(string site, IEnumerable<int> ids, CancellationToken cancellationToken = default)
     {
         var idList = ids.Distinct().ToArray();
 
-        _logger.LogInformation("Looking up {Count} shows in the AnimeThemes db...", idList.Length);
+        _logger.LogInformation("Looking up {Count} shows in the AnimeThemes db by {Site} id...", idList.Length, site);
 
         if (idList.Length == 0)
         {
@@ -152,18 +163,21 @@ public sealed class AnimeThemesApi : IDisposable
 
         var data = await QueryAsync<FilterAnimeData>(
             FilterAnimeQuery,
-            new Dictionary<string, object> { ["ids"] = idList },
+            new Dictionary<string, object> { ["site"] = site, ["ids"] = idList },
             cancellationToken).ConfigureAwait(false);
 
-        var animeByAniId = (data.Anime ?? [])
+        var wanted = idList.ToHashSet();
+        var animeById = (data.Anime ?? [])
             .Select(ToAnime)
-            .Where(a => a.AniDbId.HasValue)
-            .GroupBy(a => a.AniDbId!.Value)
-            .ToDictionary(a => a.Key, a => a.ToArray());
+            .SelectMany(a => (a.Resources ?? [])
+                .Where(r => r.Site == site && wanted.Contains(r.ExternalId))
+                .Select(r => (Id: r.ExternalId, Anime: a)))
+            .GroupBy(e => e.Id)
+            .ToDictionary(g => g.Key, g => g.Select(e => e.Anime).DistinctBy(a => a.Id).ToArray());
 
-        _logger.LogInformation("Of a total of {TotalCount} shows, we were able to find entries for {FinalCount} shows", idList.Length, animeByAniId.Count);
+        _logger.LogInformation("Of a total of {TotalCount} shows, we were able to find entries for {FinalCount} shows", idList.Length, animeById.Count);
 
-        return idList.ToDictionary(id => id, id => animeByAniId.GetValueOrDefault(id) ?? []);
+        return idList.ToDictionary(id => id, id => animeById.GetValueOrDefault(id) ?? []);
     }
 
     /// <summary>
