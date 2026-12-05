@@ -47,6 +47,7 @@ Requires Jellyfin 12.2 or newer.
 | Included / excluded libraries           | Case-insensitive regular expressions matched against library names. Excluded wins over included.          |
 | Series / Movies tabs                    | Audio and video settings below can be configured separately for series and movies.                        |
 | Ignore themes that overlap with episode | Some shows transition into their themes. Use this setting to filter those themes out.                     |
+| If nothing is left, use themes that fade into the episode | With the option above: an anime whose themes all fade into the episode gets those instead of no theme. Themes with the episode playing over them stay out. |
 | Ignore themes with credits              | Whether to skip themes with credits in them. Useful for video downloads.                                  |
 | Ignore OP themes                        | Use this to control whether OPs are considered.                                                           |
 | Ignore ED themes                        | Use this to control whether EDs are considered.                                                           |

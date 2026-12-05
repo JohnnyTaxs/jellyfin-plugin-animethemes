@@ -108,6 +108,13 @@
                         </div>
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
+                                <input id="AudioTransitionsAsFallback" name="AudioTransitionsAsFallback" type="checkbox" is="emby-checkbox"/>
+                                <span>If nothing is left, use themes that fade into the episode</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">With "Ignore themes that overlap with episode": some anime only have versions that fade into the episode (a few seconds of it at the start or end). On: such an anime gets those instead of no theme at all. Versions with the episode playing over the theme are still ignored.</div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
                                 <input id="AudioIgnoreThemesWithCredits" name="AudioIgnoreThemesWithCredits" type="checkbox"
                                        is="emby-checkbox"/>
                                 <span>Ignore themes that contain credits</span>
@@ -160,6 +167,13 @@
                                        is="emby-checkbox"/>
                                 <span>Ignore themes that overlap with episode</span>
                             </label>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="VideoTransitionsAsFallback" name="VideoTransitionsAsFallback" type="checkbox" is="emby-checkbox"/>
+                                <span>If nothing is left, use themes that fade into the episode</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">With "Ignore themes that overlap with episode": some anime only have versions that fade into the episode (a few seconds of it at the start or end). On: such an anime gets those instead of no theme at all. Versions with the episode playing over the theme are still ignored.</div>
                         </div>
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
@@ -223,6 +237,7 @@
                 return {
                     FetchType: 'None',
                     IgnoreOverlapping: false,
+                    TransitionsAsFallback: false,
                     IgnoreThemesWithCredits: false,
                     IgnoreEDs: false,
                     IgnoreOPs: false,
@@ -287,6 +302,7 @@
 
                 target.AudioSettings.FetchType = document.querySelector('#AudioFetchType').value;
                 target.AudioSettings.IgnoreOverlapping = document.querySelector('#AudioIgnoreOverlapping').checked;
+                target.AudioSettings.TransitionsAsFallback = document.querySelector('#AudioTransitionsAsFallback').checked;
                 target.AudioSettings.IgnoreThemesWithCredits = document.querySelector('#AudioIgnoreThemesWithCredits').checked;
                 target.AudioSettings.IgnoreEDs = document.querySelector('#AudioIgnoreEDs').checked;
                 target.AudioSettings.AllVersions = document.querySelector('#AudioAllVersions').checked;
@@ -295,6 +311,7 @@
 
                 target.VideoSettings.FetchType = document.querySelector('#VideoFetchType').value;
                 target.VideoSettings.IgnoreOverlapping = document.querySelector('#VideoIgnoreOverlapping').checked;
+                target.VideoSettings.TransitionsAsFallback = document.querySelector('#VideoTransitionsAsFallback').checked;
                 target.VideoSettings.IgnoreThemesWithCredits = document.querySelector('#VideoIgnoreThemesWithCredits').checked;
                 target.VideoSettings.IgnoreEDs = document.querySelector('#VideoIgnoreEDs').checked;
                 target.VideoSettings.AllVersions = document.querySelector('#VideoAllVersions').checked;
@@ -318,6 +335,7 @@
 
                 document.querySelector('#AudioFetchType').value = target.AudioSettings.FetchType;
                 document.querySelector('#AudioIgnoreOverlapping').checked = target.AudioSettings.IgnoreOverlapping;
+                document.querySelector('#AudioTransitionsAsFallback').checked = !!target.AudioSettings.TransitionsAsFallback;
                 document.querySelector('#AudioIgnoreThemesWithCredits').checked = target.AudioSettings.IgnoreThemesWithCredits;
                 document.querySelector('#AudioIgnoreEDs').checked = target.AudioSettings.IgnoreEDs;
                 document.querySelector('#AudioAllVersions').checked = !!target.AudioSettings.AllVersions;
@@ -326,6 +344,7 @@
 
                 document.querySelector('#VideoFetchType').value = target.VideoSettings.FetchType;
                 document.querySelector('#VideoIgnoreOverlapping').checked = target.VideoSettings.IgnoreOverlapping;
+                document.querySelector('#VideoTransitionsAsFallback').checked = !!target.VideoSettings.TransitionsAsFallback;
                 document.querySelector('#VideoIgnoreThemesWithCredits').checked = target.VideoSettings.IgnoreThemesWithCredits;
                 document.querySelector('#VideoIgnoreEDs').checked = target.VideoSettings.IgnoreEDs;
                 document.querySelector('#VideoAllVersions').checked = !!target.VideoSettings.AllVersions;
