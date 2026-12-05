@@ -56,7 +56,9 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   (`/Items/{id}/ThemeSongs?inheritFromParent=false`, verified on Laid-Back Camp S2), the series' elsewhere.
 - The owner's Jellyfin: `https://jellyfin.tassoni.net`; an API key only through the secret card (`JELLYFIN_API_KEY`).
   The media are NFS from TrueNAS (`/mnt/vault/media/anime` → phoenix `/mnt/media/anime` → container `/media/anime`);
-  user `ronny` on phoenix writes there but has no Docker access.
+  user `ronny` on phoenix has no Docker access and is not in the group `media` (2026-12-05): it reads and writes only
+  folders and files it owns, not the `deploy:media` ones Jellyfin writes (`theme-music` of new themes): check those in
+  the logs.
 - Overlap filter (8.4.0): with "Ignore themes that overlap with episode" an anime whose videos are all `TRANS` got
   no theme (The Iceblade Sorcerer Shall Rule the World); option `TransitionsAsFallback` lets such an item take them.
   The log says why an item got nothing: "none of the N themes on AnimeThemes matches the filters". The site's anime
