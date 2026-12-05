@@ -28,6 +28,15 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   `#:project <path of the plugin csproj>`, `#:property RollForward=Major`, `#:property PublishAot=false` and
   `#:property JsonSerializerIsReflectionEnabledByDefault=true` (file-based apps disable reflection JSON by default).
 
+## Rules for the code
+
+- Never save or refresh a library item loaded earlier in the run: Jellyfin saves the whole instance, so an old copy
+  overwrites what another refresh wrote meanwhile (8.3.2, seen on 2026-12-05). Reload it with
+  `ILibraryManager.GetItemById(item.Id)` right before, and register theme files with
+  `RefreshMetadata(new MetadataRefreshOptions(new DirectoryService(fileSystem)) { MetadataRefreshMode = None,
+  ImageRefreshMode = None })`: Jellyfin 12 re-reads the extras (`RefreshedOwnedItems`) whatever the mode, and saves
+  the item only when they changed (`ForceSave`), without running a provider.
+
 ## The AnimeThemes API
 
 - The JSON:API (`api.animethemes.moe`) is deprecated (2026-07-27) and answers 503 to everything since mid-November
