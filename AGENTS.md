@@ -57,6 +57,15 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 - The owner's Jellyfin: `https://jellyfin.tassoni.net`; an API key only through the secret card (`JELLYFIN_API_KEY`).
   The media are NFS from TrueNAS (`/mnt/vault/media/anime` → phoenix `/mnt/media/anime` → container `/media/anime`);
   user `ronny` on phoenix writes there but has no Docker access.
+- Overlap filter (8.4.0): with "Ignore themes that overlap with episode" an anime whose videos are all `TRANS` got
+  no theme (The Iceblade Sorcerer Shall Rule the World); option `TransitionsAsFallback` lets such an item take them.
+  The log says why an item got nothing: "none of the N themes on AnimeThemes matches the filters". The site's anime
+  page (`https://animethemes.moe/anime/<slug>`) shows each video's labels (`TRANS`, `OVER`, `NSFW`) when the API
+  cannot be read from the laptop.
+- Another theme plugin on the owner's Jellyfin, JellyTheme (`PeterSlijkhuis/JellyTheme`), writes `theme.mp3`/`theme.m4a`
+  into the item folder and skips any item that has a `theme-music` folder or a `theme.*` file. With "Enforce
+  conformity" this plugin deletes `theme.mp3` (not `.m4a`) when it writes `theme-music`. Before deleting a JellyTheme
+  file, check the item has a `theme-music` folder: on 2026-12-05 one was deleted from a series that had none.
 - Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
   a `GET` works.
 - Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.
