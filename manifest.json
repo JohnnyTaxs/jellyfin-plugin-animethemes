@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "8766c62072461604191a7763c6c53a2e",
+        "changelog": "- fix: registering new themes no longer writes back metadata that another refresh replaced during the run",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.3.2/animethemes_8.3.2.0.zip",
+        "timestamp": "2026-12-05T16:39:54Z",
+        "version": "8.3.2.0"
+      },
+      {
         "checksum": "3b9e43e295c20a7d7773c0891077f65c",
         "changelog": "- fix: theme folders and files take the permissions of the series' or season's folder (shared group can manage them)",
         "targetAbi": "12.2.0.0",
