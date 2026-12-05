@@ -10,6 +10,7 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 - A release is a tag `vX.Y.Z` on `main`, pushed **only with the owner's ok**: `publish.yaml` builds, checks that the
   tag matches the built version, publishes the GitHub release (notes from the `## X.Y.Z` section of `CHANGELOG.md`)
   and commits the new entry to `manifest.json` on `main` ("Update manifest for X.Y.Z.0").
+  The catalog's changelog of that version is the `changelog` of `build.yaml` (read from the artifact's `meta.json`).
 - Before tagging, the version must be the same in `build.yaml` (`version: "X.Y.Z.0"`, plus its `changelog`) and
   `Directory.Build.props`, with a `CHANGELOG.md` section. The CI artifact (`gh run download <run> -n build-artifact`)
   holds `animethemes_X.Y.Z.0.zip` with `meta.json`: check its version there.

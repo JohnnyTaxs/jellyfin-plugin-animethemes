@@ -23,10 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: build-artifact
           path: release
@@ -60,6 +60,10 @@ jobs:
             exit 1
           fi
 
+          # The changelog from build.yaml, as jprm wrote it into meta.json; shown in Jellyfin's plugin catalog.
+          jq -r '.changelog // empty' <<<"$meta" > plugin-changelog.txt
+          [[ -s plugin-changelog.txt ]] || echo "See CHANGELOG.md" > plugin-changelog.txt
+
           {
             echo "zip_path=${zip_path}"
             echo "version=${version}"
@@ -81,7 +85,7 @@ jobs:
           [[ -s release-notes.md ]] || echo "See CHANGELOG.md" > release-notes.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: AnimeThemes ${{ github.ref_name }}
@@ -106,12 +110,13 @@ jobs:
           git checkout -B main origin/main
 
           jq --arg checksum "$checksum" \
+             --rawfile changelog plugin-changelog.txt \
              --arg sourceUrl "$source_url" \
              --arg version "$VERSION" \
              --arg targetAbi "$TARGET_ABI" \
              '.[0].versions = ([{
                checksum: $checksum,
-               changelog: "Published from GitHub Actions",
+               changelog: ($changelog | rtrimstr("\n")),
                targetAbi: $targetAbi,
                sourceUrl: $sourceUrl,
                timestamp: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
