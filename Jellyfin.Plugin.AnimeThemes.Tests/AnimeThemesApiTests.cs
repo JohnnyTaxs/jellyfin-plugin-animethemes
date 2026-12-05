@@ -73,8 +73,9 @@ public sealed class AnimeThemesApiTests
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("/graphql", request.Path);
         using var body = JsonDocument.Parse(request.Body);
-        Assert.Contains("filterAnimeByExternalSite(site: ANIDB, id: $ids)", body.RootElement.GetProperty("query").GetString(), StringComparison.Ordinal);
+        Assert.Contains("filterAnimeByExternalSite(site: $site, id: $ids)", body.RootElement.GetProperty("query").GetString(), StringComparison.Ordinal);
         Assert.Equal([10, 20], body.RootElement.GetProperty("variables").GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()));
+        Assert.Equal("ANIDB", body.RootElement.GetProperty("variables").GetProperty("site").GetString());
     }
 
     [Fact]
@@ -240,6 +241,21 @@ public sealed class AnimeThemesApiTests
         Assert.Equal(slugs.Length, members.Count);
         var member = Assert.Single(members["slug-3"]);
         Assert.Equal(new SeriesMember(1, "slug-3 2", "TV", 2017, 42), member);
+    }
+
+    [Fact]
+    public async Task FindsAnimeByAniListIdAndGroupsByThatId()
+    {
+        const string Anime = """{"id":7,"slug":"s2","year":2021,"title":{"romaji":"Show 2"},"resourcesV2":[{"id":1,"site":"ANIDB","externalId":15000},{"id":2,"site":"ANILIST","externalId":104459}],"themes":[]}""";
+        var factory = new FakeFactory(_ => Data(Anime));
+        using var api = CreateApi(factory);
+
+        var result = await api.FindByExternalId(Sites.ANILIST, [104459, 1]);
+
+        using var body = JsonDocument.Parse(Assert.Single(factory.Requests).Body);
+        Assert.Equal("ANILIST", body.RootElement.GetProperty("variables").GetProperty("site").GetString());
+        Assert.Equal(7, Assert.Single(result[104459]).Id);
+        Assert.Empty(result[1]);
     }
 
     [Fact]

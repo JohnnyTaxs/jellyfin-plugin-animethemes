@@ -79,6 +79,59 @@ public class AnimeThemesDownloader : IDisposable
     public bool HasAniDbId(BaseItem item) => TryGetAniDbId(item, out _);
 
     /// <summary>
+    /// Checks if an item lacks themes, or the configuration asks to re-check every item.
+    /// </summary>
+    /// <param name="item">Item to check.</param>
+    /// <param name="configuration">Plugin configuration.</param>
+    /// <returns>Whether the item should be processed.</returns>
+    public bool NeedsThemes(BaseItem item, PluginConfiguration configuration)
+        => configuration.ForceSync || !IsSatisfied(item, configuration);
+
+    /// <summary>
+    /// Removes the theme files this plugin wrote into an item's folder, and nothing else.
+    /// </summary>
+    /// <param name="item">The item, such as a season.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Whether a file was removed.</returns>
+    public async ValueTask<bool> RemoveManagedThemes(BaseItem item, CancellationToken cancellationToken)
+    {
+        var removed = CleanDirectory(item, MediaType.Audio, []) | CleanDirectory(item, MediaType.Video, []);
+        if (removed)
+        {
+            try
+            {
+                await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Finds anime with their themes by AniList IDs, in batches the API accepts.
+    /// </summary>
+    /// <param name="aniListIds">The AniList IDs.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The anime found for each ID.</returns>
+    public async ValueTask<Dictionary<int, Anime[]>> FindByAniListIds(IEnumerable<int> aniListIds, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<int, Anime[]>();
+        foreach (var chunk in aniListIds.Distinct().Chunk(AnimeThemesApi.MaxIdsPerRequest))
+        {
+            foreach (var (id, anime) in await _api.FindByExternalId(Sites.ANILIST, chunk, cancellationToken).ConfigureAwait(false))
+            {
+                result[id] = anime;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Gets the AniDB ID of a series or movie.
     /// </summary>
     /// <param name="item">The item.</param>

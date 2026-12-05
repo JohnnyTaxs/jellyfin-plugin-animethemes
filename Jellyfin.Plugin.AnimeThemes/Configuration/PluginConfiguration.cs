@@ -16,6 +16,7 @@ public class PluginConfiguration : BasePluginConfiguration
         DegreeOfParallelism = 1;
         ForceSync = false;
         RelatedAnime = RelatedAnimeMode.None;
+        SeasonThemes = false;
         IncludeLibraries = "^.*$";
         ExcludeLibraries = string.Empty;
 
@@ -57,6 +58,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// series in the library.
     /// </summary>
     public RelatedAnimeMode RelatedAnime { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether each season gets its own themes in its folder, found by the season's
+    /// AniList ID; Jellyfin plays them on the season and its episodes.
+    /// </summary>
+    public bool SeasonThemes { get; set; }
 
     /// <summary>
     /// Gets or sets a regex for libraries to consider.

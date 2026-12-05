@@ -62,6 +62,13 @@
                         </select>
                         <div class="fieldDescription">A series in Jellyfin usually carries the AniDB id of its first season. This adds the themes of the same show's later entries on AnimeThemes (same title, same year or later; spin-offs and crossovers stay out). Series only, not movies. Items that already have themes get them only with "Enforce conformity".</div>
                     </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="SeasonThemes" name="SeasonThemes" type="checkbox" is="emby-checkbox"/>
+                            <span>Themes per season</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">Each season gets its own themes in its folder (Season 02/theme-music, Season 02/backdrops), found by the season's AniList id; Jellyfin plays them on the season and its episodes, and the series' themes elsewhere. Season 1 keeps the series' themes. With "Enforce conformity", turning this off removes the season themes again.</div>
+                    </div>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="IncludeLibraries">Included Libraries (Regex)</label>
                         <input id="IncludeLibraries" name="IncludeLibraries" type="text" is="emby-input"/>
@@ -272,6 +279,7 @@
                 config.DegreeOfParallelism = Math.max(1, parseInt(document.querySelector('#DegreeOfParallelism').value, 10) || 1);
                 config.ForceSync = document.querySelector('#ForceSync').checked;
                 config.RelatedAnime = document.querySelector('#RelatedAnime').value;
+                config.SeasonThemes = document.querySelector('#SeasonThemes').checked;
                 config.IncludeLibraries = document.querySelector('#IncludeLibraries').value;
                 config.ExcludeLibraries = document.querySelector('#ExcludeLibraries').value;
 
@@ -302,6 +310,7 @@
                 document.querySelector('#DegreeOfParallelism').value = config.DegreeOfParallelism;
                 document.querySelector('#ForceSync').checked = config.ForceSync;
                 document.querySelector('#RelatedAnime').value = config.RelatedAnime || 'None';
+                document.querySelector('#SeasonThemes').checked = !!config.SeasonThemes;
                 document.querySelector('#IncludeLibraries').value = config.IncludeLibraries;
                 document.querySelector('#ExcludeLibraries').value = config.ExcludeLibraries;
 

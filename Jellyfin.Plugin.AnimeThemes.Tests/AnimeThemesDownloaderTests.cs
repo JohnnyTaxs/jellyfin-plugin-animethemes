@@ -205,6 +205,29 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
         Assert.Equal(["Show-OP1v2__40.webm"], Names(VideoFolder));
     }
 
+    [Fact]
+    public async Task ASeasonGetsItsThemesInItsOwnFolderAndLosesThemWhenTheOptionIsOff()
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var seasonFolder = Path.Combine(SeriesFolder, "Season 02");
+        Directory.CreateDirectory(seasonFolder);
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 2", Path = seasonFolder, IndexNumber = 2 };
+
+        var anime = AnimeWith(2, 20, Theme(2, ThemeType.OP, Entry(21, 1, "ShowS2-OP1", "ShowS2-OP1")));
+        await downloader.HandleAsync(season, [anime], Config(forceSync: true, FetchType.All, FetchType.All), CancellationToken.None);
+
+        Assert.Equal(["ShowS2-OP1__40.mp3"], Names(Path.Combine(seasonFolder, "theme-music")));
+        Assert.Equal(["ShowS2-OP1__40.webm"], Names(Path.Combine(seasonFolder, "backdrops")));
+        Assert.Empty(Names(MusicFolder));
+
+        await File.WriteAllTextAsync(Path.Combine(seasonFolder, "theme-music", "my-own.mp3"), "user's");
+        Assert.True(await downloader.RemoveManagedThemes(season, CancellationToken.None));
+
+        Assert.Equal(["my-own.mp3"], Names(Path.Combine(seasonFolder, "theme-music")));
+        Assert.Empty(Names(Path.Combine(seasonFolder, "backdrops")));
+    }
+
     public class EncoderProxy : DispatchProxy
     {
         public string EncoderPath { get; set; } = string.Empty;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 8.3.0 - Themes per season
+
+- New option "Themes per season" (off by default): each season gets the themes of its own anime in its folder
+  (`Season 02/theme-music`, `Season 02/backdrops`). Jellyfin plays a season's own themes on the season and its
+  episodes, and the series' themes elsewhere (checked on Jellyfin 12.4). The anime is found by the season's AniList
+  id, which the anime metadata providers set on seasons (391 of 398 seasons of a real library; none had an AniDB id),
+  so Jellyfin's own season numbering decides (Re:ZERO "Season 3" is "2nd Season Part 2"). Season 1, whose anime is
+  the series' own, keeps the series' themes. Specials (season 0) get themes when their AniList id matches.
+- With "Enforce conformity", turning the option off removes the season themes again (only files this plugin wrote).
+- The API client looks anime up by any external site (`filterAnimeByExternalSite` with the site as a variable).
+- On a library of 398 seasons: 134 seasons get their own themes, 374 themes.
+
 ## 8.2.1 - Single theme picks
 
 Seen on the first runs of 8.2.0 with "Single theme" for audio and video:
