@@ -228,6 +228,37 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
         Assert.Empty(Names(Path.Combine(seasonFolder, "backdrops")));
     }
 
+    [Fact]
+    public async Task ThemeFoldersAndFilesTakeThePermissionsOfTheItemFolder()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries();
+        File.SetUnixFileMode(SeriesFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute);
+
+        var anime = OneAnime(Theme(1, ThemeType.OP, Entry(11, 1, "Show-OP1", "Show-OP1")));
+        await downloader.HandleAsync(series, [anime], Config(forceSync: false, FetchType.All, FetchType.None), CancellationToken.None);
+
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute,
+            File.GetUnixFileMode(MusicFolder));
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite,
+            File.GetUnixFileMode(Path.Combine(MusicFolder, "Show-OP1__40.mp3")));
+
+        // A file of an older version, with the umask's 644, is aligned on the next run.
+        var file = Path.Combine(MusicFolder, "Show-OP1__40.mp3");
+        File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        await downloader.HandleAsync(series, [anime], Config(forceSync: false, FetchType.All, FetchType.None), CancellationToken.None);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite, File.GetUnixFileMode(file));
+    }
+
     public class EncoderProxy : DispatchProxy
     {
         public string EncoderPath { get; set; } = string.Empty;

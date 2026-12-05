@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.3.1 - Permissions of theme folders
+
+- Jellyfin's container writes with umask 022, so new `theme-music` and `backdrops` folders were `rwxr-xr-x` even in a
+  library whose folders are `rwxrws---` for a shared group: the group could not change or delete the themes, and
+  other users could read them. Theme folders now take the mode of the series' or season's folder (with its setgid
+  bit) and theme files the same without execute bits. Every run aligns the folders and files this plugin owns;
+  anything owned by someone else is left alone.
+
 ## 8.3.0 - Themes per season
 
 - New option "Themes per season" (off by default): each season gets the themes of its own anime in its folder
