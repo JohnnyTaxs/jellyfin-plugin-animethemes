@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "f8f95c5f0e9929aed96ea3e80dfcc2fd",
+        "changelog": "- feat: option to use themes that fade into the episode when no other theme passes the filters",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.4.0/animethemes_8.4.0.0.zip",
+        "timestamp": "2026-12-05T17:12:29Z",
+        "version": "8.4.0.0"
+      },
+      {
         "checksum": "8766c62072461604191a7763c6c53a2e",
         "changelog": "- fix: registering new themes no longer writes back metadata that another refresh replaced during the run",
         "targetAbi": "12.2.0.0",
