@@ -246,12 +246,23 @@ public class AnimeThemesDownloader : IDisposable
         }
 
         var available = anime.Sum(a => (a.Themes ?? []).Count);
-        var rated = anime.SelectMany(it => GetBestThemes(it, settings)).OrderBy(Rate);
+        // The item's own anime come first, the related ones (later seasons) after: with "Single theme" a later
+        // season only fills in when the item's own anime has no theme that passes the filters. OrderBy is stable,
+        // so equally rated themes keep AnimeThemes' order (OP1 before ED1).
+        var ownAniDbId = GetAniDbId(item);
+        var rated = anime
+            .SelectMany(it => GetBestThemes(it, settings).Select(theme => (Own: it.AniDbId == ownAniDbId, Theme: theme)))
+            .OrderBy(it => it.Own ? 0 : 1)
+            .ThenBy(it => Rate(it.Theme))
+            .Select(it => it.Theme)
+            .ToList();
 
-        // One file per theme (its best video), or one per version of the theme when asked for.
+        // One file per theme (its best video, the first version on a tie), or one per version of the theme when
+        // asked for. The version only breaks ties inside a theme, never between themes.
+        var byTheme = rated.GroupBy(it => it.Theme.Id).Select(g => g.OrderBy(Rate).ThenBy(it => it.Entry.Version ?? 1).ToList());
         var distinctThemes = settings.AllVersions
-            ? rated.DistinctBy(it => it.Entry.Id)
-            : rated.DistinctBy(it => it.Theme.Id);
+            ? byTheme.SelectMany(g => g).DistinctBy(it => it.Entry.Id)
+            : byTheme.Select(g => g[0]);
 
         // Pick themes according to fetch type
         var requiredThemes = PickThemes(settings.FetchType, distinctThemes);
@@ -636,12 +647,6 @@ public class AnimeThemesDownloader : IDisposable
         if (!theme.Video.Creditless)
         {
             score += 10;
-        }
-
-        // Prefer the first version of a theme when everything else is equal.
-        if (theme.Entry.Version is > 1 and var version)
-        {
-            score += version - 1;
         }
 
         return score;

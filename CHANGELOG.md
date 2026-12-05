@@ -1,5 +1,17 @@
 # Changelog
 
+## 8.2.1 - Single theme picks
+
+Seen on the first runs of 8.2.0 with "Single theme" for audio and video:
+
+- With "Themes of other seasons" on, the single theme of a series could become a later season's (Laid-Back Camp got
+  the season 2 OP, High School DxD the BorN OP). The series' own anime now come first; a later season only fills in
+  when none of the series' own themes passes the filters.
+- 8.2.0 added a small penalty per version to prefer v1; across themes it made an ED win over an OP that only has a
+  v2 passing the filters (Black Bullet, Cautious Hero, Engage Kiss, Kemono Michi). The version now only breaks ties
+  between versions of the same theme, so the choice is again the one of 8.1.0.
+- With "Enforce conformity", the next run puts the previous themes back.
+
 ## 8.2.0 - Later seasons, safer cleanup, theme versions
 
 Ideas taken from the fork by MrGameVlogger (GPL v3, like this one), rewritten for this code base.
