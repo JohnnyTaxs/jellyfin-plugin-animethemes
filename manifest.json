@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "798d2c8bf89b8182702306d35ca15a98",
+        "changelog": "- fix: with \"Enforce conformity\", obsolete themes are removed only after their replacements downloaded\n- feat: option to add the themes of later seasons (and movies, OVAs) of the same show\n- feat: option to download every version (v1, v2, ...) of a theme\n- feat: the scheduled task logs which items it skips and why",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.2.0/animethemes_8.2.0.0.zip",
+        "timestamp": "2026-12-05T08:01:57Z",
+        "version": "8.2.0.0"
+      },
+      {
         "checksum": "74bf52736115a2432bb0d5e28c949beb",
         "changelog": "Published from GitHub Actions",
         "targetAbi": "12.2.0.0",
