@@ -78,11 +78,28 @@ public abstract class BaseThemeSearchTask
         // @formatter:on
 
         // Get the anime objects in chunks
+        var withoutAniDb = items.Where(it => !_downloader.HasAniDbId(it)).ToList();
+        if (withoutAniDb.Count > 0)
+        {
+            _logger.LogInformation(
+                "Skipping {Count} of {Total} items without an AniDB id (the AniDB plugin provides it): {Names}",
+                withoutAniDb.Count,
+                items.Count,
+                withoutAniDb.Select(it => it.Name).Take(20));
+        }
+
+        var toUpdate = items.Where(it => _downloader.ShouldUpdate(it, configuration)).ToList();
+        var satisfied = items.Count - withoutAniDb.Count - toUpdate.Count;
+        if (satisfied > 0)
+        {
+            _logger.LogInformation("Skipping {Count} items that already have themes (\"Enforce conformity\" re-checks them)", satisfied);
+        }
+
         var itemsWithAnime = new List<ItemWithAnime>();
-        var chunks = items
-            .Where(it => _downloader.ShouldUpdate(it, configuration))
+        var chunks = toUpdate
             .Chunk(ChunkSize)
             .ToList();
+        var lookedUp = new List<BaseItem>();
         for (var index = 0; index < chunks.Count; index++)
         {
             var chunk = chunks[index];
@@ -92,6 +109,8 @@ public abstract class BaseThemeSearchTask
                 {
                     itemsWithAnime.Add(itemWithAnime);
                 }
+
+                lookedUp.AddRange(chunk);
             }
             catch (AnimeThemesApiException e)
             {
@@ -112,6 +131,17 @@ public abstract class BaseThemeSearchTask
                 // Don't let one failing chunk abort the whole run.
                 _logger.LogError(e, "Failed to look up a chunk of {Count} items -- skipping it", chunk.Length);
             }
+        }
+
+        var found = itemsWithAnime.Select(it => it.Item.Id).ToHashSet();
+        var notFound = lookedUp.Where(it => !found.Contains(it.Id)).ToList();
+        if (notFound.Count > 0)
+        {
+            _logger.LogInformation(
+                "{Count} of {Total} items are not on AnimeThemes (no anime with their AniDB id): {Names}",
+                notFound.Count,
+                lookedUp.Count,
+                notFound.Select(it => it.Name).Take(20));
         }
 
         var semaphore = new SemaphoreSlim(1, 1);

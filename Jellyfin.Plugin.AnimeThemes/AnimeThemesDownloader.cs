@@ -72,6 +72,13 @@ public class AnimeThemesDownloader : IDisposable
     }
 
     /// <summary>
+    /// Checks if this item is a series or movie with an AniDB ID, the only kind the plugin can look up.
+    /// </summary>
+    /// <param name="item">Item to check.</param>
+    /// <returns>Whether the item has an AniDB ID.</returns>
+    public bool HasAniDbId(BaseItem item) => TryGetAniDbId(item, out _);
+
+    /// <summary>
     /// Resolves a list of BaseItems to a list of BaseItems with their corresponding anime object.
     /// </summary>
     /// <param name="items">Chunk of items.</param>
@@ -132,7 +139,15 @@ public class AnimeThemesDownloader : IDisposable
         if (videoChanged || audioChanged)
         {
             _logger.LogInformation("[{Id}] Saving metadata", item.Id);
-            await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // The files are in place; Jellyfin picks them up at its next scan.
+                _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
+            }
         }
         else
         {
@@ -143,8 +158,18 @@ public class AnimeThemesDownloader : IDisposable
     private async ValueTask<bool> ProcessMediaType(MediaType type, IReadOnlyCollection<Anime> anime, BaseItem item, bool forceSync, CollectionTypeConfiguration configuration, CancellationToken cancellationToken = default)
     {
         var settings = type == MediaType.Audio ? configuration.AudioSettings : configuration.VideoSettings;
+        if (settings.FetchType == FetchType.None && !forceSync)
+        {
+            return false;
+        }
 
-        var distinctThemes = anime.SelectMany(it => GetBestThemes(it, settings)).OrderBy(Rate).DistinctBy(it => it.Theme.Id);
+        var available = anime.Sum(a => (a.Themes ?? []).Count);
+        var rated = anime.SelectMany(it => GetBestThemes(it, settings)).OrderBy(Rate);
+
+        // One file per theme (its best video), or one per version of the theme when asked for.
+        var distinctThemes = settings.AllVersions
+            ? rated.DistinctBy(it => it.Entry.Id)
+            : rated.DistinctBy(it => it.Theme.Id);
 
         // Pick themes according to fetch type
         var requiredThemes = PickThemes(settings.FetchType, distinctThemes);
@@ -152,23 +177,46 @@ public class AnimeThemesDownloader : IDisposable
         // Turn them into downloadable links
         var links = ExtractLinks(type, requiredThemes, settings).ToArray();
 
-        // Before we start the download, make sure the folders are in a clean state.
-        if (forceSync)
+        if (links.Length == 0 && settings.FetchType != FetchType.None)
         {
-            if (type == MediaType.Audio && settings.FetchType != FetchType.None)
+            if (available == 0)
             {
-                // We don't need this file because we're using the directory variant.
-                RemoveFile(item, ThemeMusicFileName);
+                _logger.LogInformation("[{Id}] {Type}: AnimeThemes has no themes for this anime yet", item.Id, type);
             }
-
-            CleanDirectory(item, type, links.Select(it => Path.GetFileName(it.Filepath)));
+            else
+            {
+                _logger.LogInformation("[{Id}] {Type}: none of the {Count} themes on AnimeThemes matches the filters", item.Id, type, available);
+            }
         }
 
         bool changesMade = false;
+        bool downloadFailed = false;
         foreach (var (url, relativePath) in links)
         {
             // Download if needed
-            changesMade |= await Download(type, url, item, relativePath, ClampVolume(settings.Volume), cancellationToken).ConfigureAwait(false);
+            var result = await Download(type, url, item, relativePath, ClampVolume(settings.Volume), cancellationToken).ConfigureAwait(false);
+            changesMade |= result == DownloadResult.Downloaded;
+            downloadFailed |= result == DownloadResult.Failed;
+        }
+
+        // Clean up only after the downloads, and only when all of them succeeded: a failed download must never
+        // leave an item without the themes it had (for example an old version whose replacement failed).
+        if (forceSync)
+        {
+            if (downloadFailed)
+            {
+                _logger.LogWarning("[{Id}] {Type}: a download failed, keeping the existing theme files until the next run", item.Id, type);
+            }
+            else
+            {
+                if (type == MediaType.Audio && links.Length > 0)
+                {
+                    // We don't need this file because we're using the directory variant.
+                    changesMade |= RemoveFile(item, ThemeMusicFileName);
+                }
+
+                changesMade |= CleanDirectory(item, type, links.Select(it => Path.GetFileName(it.Filepath)));
+            }
         }
 
         return changesMade;
@@ -195,6 +243,9 @@ public class AnimeThemesDownloader : IDisposable
 
         var volume = ClampVolume(settings.Volume);
 
+        // Versions of a theme often share one audio track: download each file once.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
         foreach (var theme in themes)
         {
             if (isAudio && theme.Audio is null)
@@ -215,33 +266,45 @@ public class AnimeThemesDownloader : IDisposable
                 ? Path.Combine(ThemeMusicDirectory, string.Create(CultureInfo.InvariantCulture, $"{name}__{volume * 100:0}.mp3"))
                 : Path.Combine(ThemeVideoDirectory, string.Create(CultureInfo.InvariantCulture, $"{name}__{volume * 100:0}.webm"));
 
-            yield return (link, path);
+            if (seen.Add(path))
+            {
+                yield return (link, path);
+            }
         }
     }
 
-    private void RemoveFile(BaseItem series, string filename)
+    private bool RemoveFile(BaseItem series, string filename)
     {
         var path = Path.Combine(series.ContainingFolderPath, filename);
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-        }
+        return File.Exists(path) && TryDeleteFile(series, path);
     }
 
-    private void CleanDirectory(BaseItem series, MediaType mediaType, IEnumerable<string> allowedNames)
+    private bool CleanDirectory(BaseItem series, MediaType mediaType, IEnumerable<string> allowedNames)
     {
         var directory = mediaType == MediaType.Audio ? ThemeMusicDirectory : ThemeVideoDirectory;
         var searchPattern = mediaType == MediaType.Audio ? "*.mp3" : "*.webm";
 
         var path = Path.Combine(series.ContainingFolderPath, directory);
-        if (!Directory.Exists(path))
+        string[] files;
+        try
         {
-            return;
+            if (!Directory.Exists(path))
+            {
+                return false;
+            }
+
+            files = Directory.GetFiles(path, searchPattern);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("[{Id}] Cannot list {Path}: {Message}", series.Id, path, e.Message);
+            return false;
         }
 
         var allowedNamesSet = allowedNames.ToHashSet();
+        var removed = false;
 
-        foreach (var filepath in Directory.GetFiles(path, searchPattern))
+        foreach (var filepath in files)
         {
             var name = Path.GetFileName(filepath);
 
@@ -254,20 +317,36 @@ public class AnimeThemesDownloader : IDisposable
             if (!allowedNamesSet.Contains(name))
             {
                 _logger.LogInformation("[{Id}] Removing obsolete theme: {Theme}", series.Id, filepath);
-                File.Delete(filepath);
+                removed |= TryDeleteFile(series, filepath);
             }
+        }
+
+        return removed;
+    }
+
+    private bool TryDeleteFile(BaseItem series, string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("[{Id}] Cannot delete {Path}: {Message}", series.Id, path, e.Message);
+            return false;
         }
     }
 
     private static double ClampVolume(double volume) => double.IsNaN(volume) ? 1.0 : Math.Clamp(volume, 0.0, 1.0);
 
-    private async ValueTask<bool> Download(MediaType type, string url, BaseItem item, string relativePath, double volume = 1.0, CancellationToken cancellationToken = default)
+    private async ValueTask<DownloadResult> Download(MediaType type, string url, BaseItem item, string relativePath, double volume = 1.0, CancellationToken cancellationToken = default)
     {
         var path = Path.Combine(item.ContainingFolderPath, relativePath);
         if (File.Exists(path))
         {
             // Nothing to do
-            return false;
+            return DownloadResult.Exists;
         }
 
         // Convert into a temporary file first, so a failed or cancelled conversion never leaves a partial file behind
@@ -362,10 +441,16 @@ public class AnimeThemesDownloader : IDisposable
         {
             throw;
         }
+        catch (HttpRequestException e)
+        {
+            // Already retried by the resilience handler: a line is enough, the stack trace says nothing new.
+            _logger.LogWarning("[{Id}] Download of {Url} failed: {Message}", item.Id, url, e.Message);
+            return DownloadResult.Failed;
+        }
         catch (Exception e)
         {
             _logger.LogError(e, "[{Id}] Download of {Url} to {Path} failed", item.Id, url, path);
-            return false;
+            return DownloadResult.Failed;
         }
         finally
         {
@@ -373,7 +458,7 @@ public class AnimeThemesDownloader : IDisposable
             File.Delete(tempOutput);
         }
 
-        return true;
+        return DownloadResult.Downloaded;
     }
 
     private bool IsSatisfied(BaseItem item, PluginConfiguration configuration)
@@ -469,6 +554,12 @@ public class AnimeThemesDownloader : IDisposable
         if (!theme.Video.Creditless)
         {
             score += 10;
+        }
+
+        // Prefer the first version of a theme when everything else is equal.
+        if (theme.Entry.Version is > 1 and var version)
+        {
+            score += version - 1;
         }
 
         return score;

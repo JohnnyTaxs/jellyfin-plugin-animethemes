@@ -1,7 +1,7 @@
 ---
 name: "AnimeThemes"
 guid: "086022b5-29fb-4f89-a298-3d595492a5ed"
-version: "8.1.0.0"
+version: "8.2.0.0"
 targetAbi: "12.2.0.0"
 framework: "net10.0"
 overview: "Plugin for Jellyfin that fetches anime themes (OPs and EDs) from animethemes.moe"
@@ -15,6 +15,6 @@ owner: "JohnnyTaxs"
 artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
-  - fix: use the AnimeThemes GraphQL API; the deprecated JSON:API answers 503 to every request
-  - fix: retry transient API errors (429, 5xx, timeouts) with backoff and stay within the rate limit
-  - fix: an unavailable API logs one warning per run instead of an error with stack trace per chunk
+  - fix: with "Enforce conformity", obsolete themes are removed only after their replacements downloaded
+  - feat: option to download every version (v1, v2, ...) of a theme
+  - feat: the scheduled task logs which items it skips and why
