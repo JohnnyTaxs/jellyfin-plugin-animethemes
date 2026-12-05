@@ -1,6 +1,6 @@
 # Changelog
 
-## 8.2.0 - Safer cleanup, theme versions
+## 8.2.0 - Later seasons, safer cleanup, theme versions
 
 Ideas taken from the fork by MrGameVlogger (GPL v3, like this one), rewritten for this code base.
 
@@ -12,6 +12,12 @@ Ideas taken from the fork by MrGameVlogger (GPL v3, like this one), rewritten fo
   the best one. Versions that share an audio track download it once. With the option off, ties now go to v1.
 - The task logs the items it skips: without an AniDB id, already with themes (when "Enforce conformity" is off), not
   on AnimeThemes, and for each item when AnimeThemes has no theme or none matches the filters.
+- New option "Themes of other seasons" (off by default): a series in Jellyfin usually carries the AniDB id of its
+  first season; the themes of the same show's later TV seasons (and, if chosen, its movies, OVAs, ONAs and specials)
+  are added from its AnimeThemes series. A related anime is kept when its romaji title starts with the base title
+  (without season marker or subtitle), it premiered the same year or later, and it is not a library item of its own,
+  so spin-offs and crossovers (Railgun next to Index, Isekai Quartet, Vigilantes next to My Hero Academia) stay out.
+  Series only, not movies. On a library of 217 series: 85 gain later seasons, 462 themes (97 and 584 with specials).
 - README: the licence is the GNU GPL v3 (it said MIT).
 
 ## 8.1.0 - AnimeThemes GraphQL API

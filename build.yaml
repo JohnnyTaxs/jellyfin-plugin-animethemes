@@ -16,5 +16,6 @@ artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
   - fix: with "Enforce conformity", obsolete themes are removed only after their replacements downloaded
+  - feat: option to add the themes of later seasons (and movies, OVAs) of the same show
   - feat: option to download every version (v1, v2, ...) of a theme
   - feat: the scheduled task logs which items it skips and why

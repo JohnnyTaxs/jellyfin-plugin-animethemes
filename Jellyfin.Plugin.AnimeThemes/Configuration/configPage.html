@@ -52,6 +52,16 @@
                             accordingly.
                         </div>
                     </div>
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="RelatedAnime">Themes of other seasons</label>
+                        <select is="emby-select" id="RelatedAnime" name="RelatedAnime"
+                                class="emby-select-withcolor emby-select">
+                            <option value="None">Only the anime with the series' AniDB id</option>
+                            <option value="LaterSeasons">Also later TV seasons</option>
+                            <option value="LaterSeasonsAndSpecials">Also later seasons, movies, OVAs and specials</option>
+                        </select>
+                        <div class="fieldDescription">A series in Jellyfin usually carries the AniDB id of its first season. This adds the themes of the same show's later entries on AnimeThemes (same title, same year or later; spin-offs and crossovers stay out). Series only, not movies. Items that already have themes get them only with "Enforce conformity".</div>
+                    </div>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="IncludeLibraries">Included Libraries (Regex)</label>
                         <input id="IncludeLibraries" name="IncludeLibraries" type="text" is="emby-input"/>
@@ -261,6 +271,7 @@
             function readConfigFromHtml() {
                 config.DegreeOfParallelism = Math.max(1, parseInt(document.querySelector('#DegreeOfParallelism').value, 10) || 1);
                 config.ForceSync = document.querySelector('#ForceSync').checked;
+                config.RelatedAnime = document.querySelector('#RelatedAnime').value;
                 config.IncludeLibraries = document.querySelector('#IncludeLibraries').value;
                 config.ExcludeLibraries = document.querySelector('#ExcludeLibraries').value;
 
@@ -290,6 +301,7 @@
             function writeConfigToHtml() {
                 document.querySelector('#DegreeOfParallelism').value = config.DegreeOfParallelism;
                 document.querySelector('#ForceSync').checked = config.ForceSync;
+                document.querySelector('#RelatedAnime').value = config.RelatedAnime || 'None';
                 document.querySelector('#IncludeLibraries').value = config.IncludeLibraries;
                 document.querySelector('#ExcludeLibraries').value = config.ExcludeLibraries;
 
