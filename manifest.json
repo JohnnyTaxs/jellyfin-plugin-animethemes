@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "e03f00dcfd685e5bb8ecb762e0cc0731",
+        "changelog": "- feat: themes per season: each season gets its own themes in its folder, found by the season's AniList id",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.3.0/animethemes_8.3.0.0.zip",
+        "timestamp": "2026-12-05T12:52:35Z",
+        "version": "8.3.0.0"
+      },
+      {
         "checksum": "f2988f7d36aae444e8953b4cc4b8dcf2",
         "changelog": "- fix: with \"Single theme\", the series' own theme wins over a later season's; later seasons only fill in\n- fix: a theme's version (v2) no longer makes an ED win over an OP; it only breaks ties inside a theme",
         "targetAbi": "12.2.0.0",
