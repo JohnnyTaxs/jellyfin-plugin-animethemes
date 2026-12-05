@@ -19,9 +19,11 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 
 ## Building and testing on the MacBook Air
 
-- Only the .NET 11 SDK is installed; CI uses 10.0.x. It builds `net10.0` fine, but its analyzers are stricter (CA1860
-  etc. with `TreatWarningsAsErrors`): fix those, they are valid on 10 too.
-- Tests need a runtime: `DOTNET_ROLL_FORWARD=Major dotnet test Jellyfin.Plugin.AnimeThemes.Tests/Jellyfin.Plugin.AnimeThemes.Tests.csproj`.
+- CI builds with .NET 10.0.x. Use Homebrew's SDK 10 (`dotnet@10`, keg-only, since 2026-12-05) to get CI's analyzers:
+  `export DOTNET_ROOT=/opt/homebrew/opt/dotnet@10/libexec; D=/opt/homebrew/opt/dotnet@10/bin/dotnet;
+  $D test Jellyfin.Plugin.AnimeThemes.Tests/Jellyfin.Plugin.AnimeThemes.Tests.csproj`. The default `dotnet` is SDK 11:
+  it needs `DOTNET_ROLL_FORWARD=Major` for the tests and its analyzers flag more than 10.0.x (fix those, they are
+  valid on 10 too).
 - A live check against the real API: a file-based app (`dotnet run live.cs`) in the scratchpad with
   `#:project <path of the plugin csproj>`, `#:property RollForward=Major`, `#:property PublishAot=false` and
   `#:property JsonSerializerIsReflectionEnabledByDefault=true` (file-based apps disable reflection JSON by default).
