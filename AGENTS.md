@@ -34,6 +34,10 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   (`themes`, `entries`, `videos { nodes }`, `resourcesV2`); enums are upper case (`OP`/`ED`/`IN`, overlap
   `NONE`/`TRANS`/`OVER`). `https://graphql.animethemes.moe/` is the older PHP GraphQL server with another schema
   (`findAnimeByExternalSite`, `animethemes`, `animethemeentries`): not the one documented.
+- Later seasons (8.2.0, option `RelatedAnime`): the main query also reads `format` and `series { nodes { slug } }`;
+  `FindSeriesMembers` reads up to 20 series per request with aliases (`s0: series(slug: $s0)`, slugs as variables),
+  then the chosen siblings' themes come from `filterAnimeByExternalSite` by their AniDB ids. `RelatedAnimeSelector`
+  decides (prefix of the base title, year, format, not a library item); `series.anime` is not paginated (Gundam: 49).
 - Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
   a `GET` works.
 - Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.

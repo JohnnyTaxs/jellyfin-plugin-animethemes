@@ -12,13 +12,17 @@ namespace Jellyfin.Plugin.AnimeThemes.Models;
 /// <param name="Year">The premiere year of the anime.</param>
 /// <param name="Resources">External resources (AniDB, MAL, ...) linked to the anime.</param>
 /// <param name="Themes">OP and ED themes of the anime.</param>
+/// <param name="Format">The format (TV, TV_SHORT, MOVIE, OVA, ONA, SPECIAL), if known.</param>
+/// <param name="SeriesSlugs">Slugs of the AnimeThemes series (franchises) the anime belongs to.</param>
 public record Anime(
     int Id,
     string Name,
     string Slug,
     int? Year,
     Collection<Resource> Resources,
-    Collection<AnimeTheme> Themes
+    Collection<AnimeTheme> Themes,
+    string? Format = null,
+    ReadOnlyCollection<string>? SeriesSlugs = null
 )
 {
     /// <summary>

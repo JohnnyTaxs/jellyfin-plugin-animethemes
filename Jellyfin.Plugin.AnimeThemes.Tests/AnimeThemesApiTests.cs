@@ -208,6 +208,41 @@ public sealed class AnimeThemesApiTests
     }
 
     [Fact]
+    public async Task MapsFormatAndSeriesOfTheAnime()
+    {
+        const string Anime = """{"id":1,"slug":"a","year":2013,"format":"TV","title":{"romaji":"A"},"resourcesV2":[{"id":1,"site":"ANIDB","externalId":10}],"series":{"nodes":[{"slug":"franchise"}]},"themes":[]}""";
+        using var api = CreateApi(new FakeFactory(_ => Data(Anime)));
+
+        var anime = Assert.Single((await api.FindByAniDbId([10]))[10]);
+
+        Assert.Equal("TV", anime.Format);
+        Assert.Equal(["franchise"], anime.SeriesSlugs!);
+    }
+
+    [Fact]
+    public async Task FindsSeriesMembersInBatchesWithSlugsAsVariables()
+    {
+        var factory = new FakeFactory(body =>
+        {
+            using var doc = JsonDocument.Parse(body);
+            var parts = doc.RootElement.GetProperty("variables").EnumerateObject().Select(v =>
+                $"\"{v.Name}\":{{\"slug\":\"{v.Value.GetString()}\",\"anime\":{{\"nodes\":[" +
+                $"{{\"id\":1,\"slug\":\"m\",\"format\":\"TV\",\"year\":2017,\"title\":{{\"romaji\":\"{v.Value.GetString()} 2\"}},\"resourcesV2\":[{{\"id\":5,\"site\":\"ANIDB\",\"externalId\":42}}]}}]}}}}");
+            return "{\"data\":{" + string.Join(",", parts) + "}}";
+        });
+        using var api = CreateApi(factory);
+
+        var slugs = Enumerable.Range(0, AnimeThemesApi.MaxSeriesPerRequest + 1).Select(i => $"slug-{i}").ToArray();
+        var members = await api.FindSeriesMembers(slugs);
+
+        Assert.Equal(2, factory.Requests.Count);
+        Assert.DoesNotContain("slug-0", JsonDocument.Parse(factory.Requests[0].Body).RootElement.GetProperty("query").GetString(), StringComparison.Ordinal);
+        Assert.Equal(slugs.Length, members.Count);
+        var member = Assert.Single(members["slug-3"]);
+        Assert.Equal(new SeriesMember(1, "slug-3 2", "TV", 2017, 42), member);
+    }
+
+    [Fact]
     public async Task SpacesConsecutiveRequests()
     {
         var interval = TimeSpan.FromMilliseconds(300);
