@@ -25,15 +25,17 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
 
     private string VideoFolder => Path.Combine(SeriesFolder, "backdrops");
 
-    private static Anime OneAnime(params AnimeTheme[] themes)
-        => new(1, "Show", "show", 2000, new Collection<Resource>([new Resource(1, 10, Sites.ANIDB)]), new Collection<AnimeTheme>(themes));
+    private static Anime OneAnime(params AnimeTheme[] themes) => AnimeWith(1, 10, themes);
+
+    private static Anime AnimeWith(int id, int aniDbId, params AnimeTheme[] themes)
+        => new(id, "Show", "show", 2000, new Collection<Resource>([new Resource(id, aniDbId, Sites.ANIDB)]), new Collection<AnimeTheme>(themes));
 
     private static AnimeTheme Theme(int id, ThemeType type, params AnimeThemeEntry[] entries)
         => new(id, type, id, null, $"{type}{id}", new Collection<AnimeThemeEntry>(entries));
 
-    private static AnimeThemeEntry Entry(int id, int version, string videoName, string audioName)
+    private static AnimeThemeEntry Entry(int id, int version, string videoName, string audioName, VideoSource source = VideoSource.BD)
         => new(id, version, null, false, false, new Collection<Video>([
-            new Video(id, videoName + ".webm", videoName, VideoSource.BD, OverlapType.None, $"https://v.test/{videoName}.webm", true,
+            new Video(id, videoName + ".webm", videoName, source, OverlapType.None, $"https://v.test/{videoName}.webm", true,
                 new Audio(id, audioName + ".ogg", audioName, "audio/ogg", $"https://a.test/{audioName}.ogg"))
         ]));
 
@@ -51,10 +53,16 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
         return (new AnimeThemesDownloader(encoder, factory, NullLogger<AnimeThemesDownloader>.Instance), requests);
     }
 
-    private Series CreateSeries()
+    private Series CreateSeries(int? aniDbId = null)
     {
         Directory.CreateDirectory(SeriesFolder);
-        return new Series { Id = Guid.NewGuid(), Name = "Show", Path = SeriesFolder };
+        var series = new Series { Id = Guid.NewGuid(), Name = "Show", Path = SeriesFolder };
+        if (aniDbId is { } id)
+        {
+            series.ProviderIds["AniDB"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return series;
     }
 
     private static PluginConfiguration Config(bool forceSync, FetchType audio, FetchType video, bool allVersions = false)
@@ -149,6 +157,52 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
         await downloader.HandleAsync(series, [anime], Config(forceSync: false, FetchType.None, FetchType.Single, allVersions: true), CancellationToken.None);
 
         Assert.Equal(["Show-OP1__40.webm"], Names(VideoFolder));
+    }
+
+    [Fact]
+    public async Task SingleKeepsTheSeriesOwnThemeOverABetterRatedLaterSeason()
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries(aniDbId: 10);
+
+        var own = AnimeWith(1, 10, Theme(1, ThemeType.OP, Entry(11, 1, "Show-OP1", "Show-OP1", VideoSource.WEB)));
+        var season2 = AnimeWith(2, 20, Theme(2, ThemeType.OP, Entry(21, 1, "ShowS2-OP1", "ShowS2-OP1")));
+        await downloader.HandleAsync(series, [own, season2], Config(forceSync: false, FetchType.Single, FetchType.None), CancellationToken.None);
+
+        Assert.Equal(["Show-OP1__40.mp3"], Names(MusicFolder));
+    }
+
+    [Fact]
+    public async Task SingleFallsBackToALaterSeasonWhenTheSeriesOwnThemesAreFilteredOut()
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries(aniDbId: 10);
+
+        var config = Config(forceSync: false, FetchType.Single, FetchType.None);
+        config.AudioSettings.IgnoreOPs = true;
+        var own = AnimeWith(1, 10, Theme(1, ThemeType.OP, Entry(11, 1, "Show-OP1", "Show-OP1")));
+        var season2 = AnimeWith(2, 20, Theme(2, ThemeType.ED, Entry(21, 1, "ShowS2-ED1", "ShowS2-ED1")));
+        await downloader.HandleAsync(series, [own, season2], config, CancellationToken.None);
+
+        Assert.Equal(["ShowS2-ED1__40.mp3"], Names(MusicFolder));
+    }
+
+    [Fact]
+    public async Task VersionsOnlyBreakTiesInsideATheme()
+    {
+        var (downloader, _) = CreateDownloader(HttpStatusCode.OK);
+        using var _d = downloader;
+        var series = CreateSeries();
+
+        // Only a v2 of the OP passes the filters; it must still come before the ED, as AnimeThemes lists it.
+        var anime = OneAnime(
+            Theme(1, ThemeType.OP, Entry(12, 2, "Show-OP1v2", "Show-OP1v2")),
+            Theme(2, ThemeType.ED, Entry(21, 1, "Show-ED1", "Show-ED1")));
+        await downloader.HandleAsync(series, [anime], Config(forceSync: false, FetchType.None, FetchType.Single), CancellationToken.None);
+
+        Assert.Equal(["Show-OP1v2__40.webm"], Names(VideoFolder));
     }
 
     public class EncoderProxy : DispatchProxy

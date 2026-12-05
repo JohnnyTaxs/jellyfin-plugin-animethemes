@@ -1,7 +1,7 @@
 ---
 name: "AnimeThemes"
 guid: "086022b5-29fb-4f89-a298-3d595492a5ed"
-version: "8.2.0.0"
+version: "8.2.1.0"
 targetAbi: "12.2.0.0"
 framework: "net10.0"
 overview: "Plugin for Jellyfin that fetches anime themes (OPs and EDs) from animethemes.moe"
@@ -15,7 +15,5 @@ owner: "JohnnyTaxs"
 artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
-  - fix: with "Enforce conformity", obsolete themes are removed only after their replacements downloaded
-  - feat: option to add the themes of later seasons (and movies, OVAs) of the same show
-  - feat: option to download every version (v1, v2, ...) of a theme
-  - feat: the scheduled task logs which items it skips and why
+  - fix: with "Single theme", the series' own theme wins over a later season's; later seasons only fill in
+  - fix: a theme's version (v2) no longer makes an ED win over an OP; it only breaks ties inside a theme
