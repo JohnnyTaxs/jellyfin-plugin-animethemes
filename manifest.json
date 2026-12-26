@@ -8,6 +8,14 @@
     "owner": "JohnnyTaxs",
     "versions": [
       {
+        "checksum": "632ade29da37c15f5e9c1a98101a52cb",
+        "changelog": "- fix: a theme.mp3 this plugin did not write is no longer deleted\n- fix: a failed lookup of later seasons, or an answer without themes, no longer deletes existing themes\n- fix: an interrupted copy no longer leaves a broken theme that counts as valid; a stalled download gives up after 30 minutes\n- fix: themes of a season whose id was corrected to the series' own anime are removed\n- fix: movies follow the movie settings; later seasons are found for titles with (TV) or a year",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/JohnnyTaxs/jellyfin-plugin-animethemes/releases/download/v8.5.0/animethemes_8.5.0.0.zip",
+        "timestamp": "2026-12-26T17:50:47Z",
+        "version": "8.5.0.0"
+      },
+      {
         "checksum": "f8f95c5f0e9929aed96ea3e80dfcc2fd",
         "changelog": "- feat: option to use themes that fade into the episode when no other theme passes the filters",
         "targetAbi": "12.2.0.0",
