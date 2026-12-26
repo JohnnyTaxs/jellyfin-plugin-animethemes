@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.AnimeThemes.Configuration;
@@ -30,6 +31,8 @@ public static class RelatedAnimeSelector
     // A subtitle after ": ", "! " or "? ", and a trailing "!" or "?": "Mushoku Tensei: Isekai Ittara Honki Dasu".
     private static readonly Regex _subtitle = new(@"([:!?]\s.*|[!?]+)$", RegexOptions.CultureInvariant, _regexTimeout);
 
+    private static readonly Regex _titleSuffix = new(@"\s+\((?:(?<year>\d{4})|TV)\)(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, _regexTimeout);
+
     private static readonly Regex _spaces = new(@"\s+", RegexOptions.CultureInvariant, _regexTimeout);
 
     private static readonly HashSet<string> _seasonFormats = new(StringComparer.Ordinal) { "TV", "TV_SHORT" };
@@ -50,6 +53,7 @@ public static class RelatedAnimeSelector
         }
 
         var prefix = BaseTitle(anime.Name);
+        var titleYear = GetTitleYear(anime.Name);
         if (prefix.Length == 0)
         {
             return [];
@@ -60,6 +64,15 @@ public static class RelatedAnimeSelector
             .Where(m => m.AniDbId is { } id && !libraryAniDbIds.Contains(id))
             .Where(m => mode == RelatedAnimeMode.LaterSeasonsAndSpecials || (m.Format is { } format && _seasonFormats.Contains(format)))
             .Where(m => anime.Year is not { } year || m.Year is not { } memberYear || memberYear >= year)
+            .Where(m =>
+            {
+                if (titleYear is not { } year)
+                {
+                    return true;
+                }
+
+                return m.Year is { } memberYear && memberYear >= year;
+            })
             .Where(m => Normalize(m.Name).StartsWith(prefix, StringComparison.Ordinal))
             .DistinctBy(m => m.Id);
     }
@@ -78,5 +91,17 @@ public static class RelatedAnimeSelector
         return withoutSubtitle.Length >= 4 || withoutSubtitle.Length == withoutSeason.Length ? withoutSubtitle : withoutSeason;
     }
 
-    private static string Normalize(string title) => _spaces.Replace(title.Trim(), " ").ToLowerInvariant();
+    private static int? GetTitleYear(string title)
+    {
+        var match = _titleSuffix.Match(title.Trim());
+        return match.Success && int.TryParse(match.Groups["year"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var year)
+            ? year
+            : null;
+    }
+
+    private static string Normalize(string title)
+    {
+        var normalized = _spaces.Replace(title.Replace("½", "1/2", StringComparison.Ordinal).Trim(), " ");
+        return _titleSuffix.Replace(normalized, string.Empty).ToLowerInvariant();
+    }
 }
