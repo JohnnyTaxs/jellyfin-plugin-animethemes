@@ -32,7 +32,10 @@ public static class RelatedAnimeSelector
     // A subtitle after ": ", "! " or "? ", and a trailing "!" or "?": "Mushoku Tensei: Isekai Ittara Honki Dasu".
     private static readonly Regex _subtitle = new(@"([:!?]\s.*|[!?]+)$", RegexOptions.CultureInvariant, _regexTimeout);
 
-    private static readonly Regex _titleSuffix = new(@"\s+\((?:(?<year>\d{4})|TV)\)(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, _regexTimeout);
+    private static readonly Regex _titleSuffix = new(@"\s+\((?:\d{4}|TV)\)(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, _regexTimeout);
+
+    // Apart from the suffix above: "Show (TV) (2024)" has both.
+    private static readonly Regex _titleYear = new(@"\s\((?<year>\d{4})\)(?=\s|$)", RegexOptions.CultureInvariant, _regexTimeout);
 
     private static readonly Regex _spaces = new(@"\s+", RegexOptions.CultureInvariant, _regexTimeout);
 
@@ -100,7 +103,7 @@ public static class RelatedAnimeSelector
 
     private static int? GetTitleYear(string title)
     {
-        var match = _titleSuffix.Match(title.Trim());
+        var match = _titleYear.Match(title);
         return match.Success && int.TryParse(match.Groups["year"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var year)
             ? year
             : null;

@@ -26,6 +26,8 @@ public sealed class FileSafetyTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("animethemes-safety-").FullName;
     private readonly List<BaseItem> _registered = [];
     private readonly Dictionary<int, string> _anime = [];
+    private readonly List<string> _log = [];
+    private string _libraryName = "Anime";
 
     // Answers of the fake API: null means HTTP 503, otherwise the body.
     private Func<string, string?>? _apiOverride;
@@ -83,14 +85,11 @@ public sealed class FileSafetyTests : IDisposable
     // Anime n has AniDB id 10n, AniList id 100n and one opening, "Show<n>".
     private void AddAnime(int n, string title, bool withThemes = true)
     {
-        var theme = "{\"id\":N,\"type\":\"OP\",\"entries\":[{\"id\":N,\"version\":1,\"nsfw\":false,\"spoiler\":false,\"videos\":{\"nodes\":[{\"id\":N,\"basename\":\"b\",\"filename\":\"ShowN\",\"source\":\"BD\",\"overlap\":\"NONE\",\"nc\":true,\"link\":\"https://v.test/N\",\"audio\":{\"id\":N,\"filename\":\"ShowN\",\"path\":\"p\",\"mimetype\":\"m\",\"link\":\"https://a.test/N\"}}]}}]}";
-        var json = "{\"id\":N,\"slug\":\"aN\",\"year\":200N,\"format\":\"TV\",\"title\":{\"romaji\":\"TITLE\"},\"resourcesV2\":[{\"id\":1,\"site\":\"ANIDB\",\"externalId\":N0},{\"id\":2,\"site\":\"ANILIST\",\"externalId\":N00}],\"series\":{\"nodes\":[{\"slug\":\"fr\"}]},\"themes\":[THEMES]}";
+        var theme = "{\"id\":@,\"type\":\"OP\",\"entries\":[{\"id\":@,\"version\":1,\"nsfw\":false,\"spoiler\":false,\"videos\":{\"nodes\":[{\"id\":@,\"basename\":\"b\",\"filename\":\"Show@\",\"source\":\"BD\",\"overlap\":\"NONE\",\"nc\":true,\"link\":\"https://v.test/@\",\"audio\":{\"id\":@,\"filename\":\"Show@\",\"path\":\"p\",\"mimetype\":\"m\",\"link\":\"https://a.test/@\"}}]}}]}";
+        var json = "{\"id\":@,\"slug\":\"a@\",\"year\":200@,\"format\":\"TV\",\"title\":{\"romaji\":\"TITLE\"},\"resourcesV2\":[{\"id\":1,\"site\":\"ANIDB\",\"externalId\":@0},{\"id\":2,\"site\":\"ANILIST\",\"externalId\":@00}],\"series\":{\"nodes\":[{\"slug\":\"fr\"}]},\"themes\":[THEMES]}";
         _anime[n] = json.Replace("THEMES", withThemes ? theme : string.Empty, StringComparison.Ordinal)
             .Replace("TITLE", title, StringComparison.Ordinal)
-            .Replace("N", n.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("A" + n + "IDB", "ANIDB", StringComparison.Ordinal)
-            .Replace("A" + n + "ILIST", "ANILIST", StringComparison.Ordinal)
-            .Replace(n + "ONE", "NONE", StringComparison.Ordinal);
+            .Replace("@", n.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     private static PluginConfiguration Config(bool forceSync = true) => new()
@@ -151,12 +150,12 @@ public sealed class FileSafetyTests : IDisposable
 
             var types = args?.OfType<InternalItemsQuery>().FirstOrDefault()?.IncludeItemTypes ?? [];
             return types.Contains(BaseItemKind.CollectionFolder)
-                ? new List<BaseItem> { new CollectionFolder { Name = "Anime" } }
+                ? new List<BaseItem> { new CollectionFolder { Name = _libraryName } }
                 : items.Where(i => types.Contains(i.GetBaseItemKind())).ToList();
         };
         BaseItem.LibraryManager = library;
         var progress = new List<double>();
-        var task = new ScheduledThemeSearchTask(downloader, library, NullLogger<ScheduledThemeSearchTask>.Instance);
+        var task = new ScheduledThemeSearchTask(downloader, library, new ListLogger(_log));
         await task.FindAndProcessAsync(configuration, new Progress(progress), CancellationToken.None);
         return progress;
     }
@@ -244,6 +243,122 @@ public sealed class FileSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task ASeasonKeepsItsThemesWhileTheSeriesHasNoneToPlay()
+    {
+        AddAnime(1, "Show");
+        var series = CreateSeries("Show", 10);
+        var season = CreateSeason(series, 1, 100);
+        Put(season, "Show1__40.mp3");
+        _media = _ => null;
+        var config = Config();
+        config.SeasonThemes = true;
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, config, series, season);
+
+        Assert.Empty(Files(series));
+        Assert.Equal(["Show1__40.mp3"], Files(season));
+    }
+
+    [Theory]
+    [InlineData("franchise")]
+    [InlineData("sibling")]
+    [InlineData("themes")]
+    public async Task AnAnswerThatLacksALaterSeasonKeepsItsThemes(string missing)
+    {
+        AddAnime(1, "Show");
+        AddAnime(2, "Show 2nd Season");
+        var series = CreateSeries("Show", 10);
+        var config = Config();
+        config.RelatedAnime = RelatedAnimeMode.LaterSeasons;
+        using var downloader = CreateDownloader();
+        await Run(downloader, config, series);
+        Assert.Equal(["Show1__40.mp3", "Show2__40.mp3"], Files(series));
+
+        var main = _anime[1];
+        if (missing == "themes")
+        {
+            AddAnime(2, "Show 2nd Season", withThemes: false);
+        }
+
+        _apiOverride = body => body.Contains("series(slug", StringComparison.Ordinal)
+            ? missing == "franchise" ? "{\"data\":{\"s0\":null}}" : Api(body)
+            : missing == "sibling" ? "{\"data\":{\"filterAnimeByExternalSite\":[" + main + "]}}" : Api(body);
+        await Run(downloader, config, series);
+
+        Assert.Equal(["Show1__40.mp3", "Show2__40.mp3"], Files(series));
+    }
+
+    [Fact]
+    public async Task VideosStayUntilTheAudioWantedInsteadIsThere()
+    {
+        var series = CreateSeries("Show", 10);
+        var video = Path.Combine(Directory.CreateDirectory(Path.Combine(series.Path, "backdrops")).FullName, "Show1__0.webm");
+        await File.WriteAllTextAsync(video, "old");
+        using var downloader = CreateDownloader();
+
+        _media = _ => null;
+        await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
+        Assert.True(File.Exists(video));
+
+        _media = _ => new StringContent("media");
+        await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
+        Assert.False(File.Exists(video));
+        Assert.Equal(["Show1__40.mp3"], Files(series));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhatAppearsDuringTheDownloadIsNotReplaced(bool link)
+    {
+        var series = CreateSeries("Show", 10);
+        var elsewhere = Folder("elsewhere");
+        _media = _ =>
+        {
+            if (link)
+            {
+                Directory.CreateSymbolicLink(Path.Combine(series.Path, "theme-music"), elsewhere);
+            }
+            else
+            {
+                Put(series, "Show1__40.mp3");
+            }
+
+            return new StringContent("media");
+        };
+        using var downloader = CreateDownloader();
+
+        await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
+
+        Assert.Empty(Directory.GetFileSystemEntries(elsewhere));
+        if (!link)
+        {
+            Assert.Equal("old", await File.ReadAllTextAsync(Path.Combine(series.Path, "theme-music", "Show1__40.mp3")));
+        }
+    }
+
+    [Fact]
+    public async Task DifferentItemsInOneFolderAreSkippedVersionsOfOneMovieAreNot()
+    {
+        AddAnime(1, "Show");
+        AddAnime(2, "Other");
+        Movie InFolder(string folder, string file, string id) => new() { Id = Guid.NewGuid(), Name = file, Path = Path.Combine(Folder(folder), file + ".mkv"), ProviderIds = { ["AniDB"] = id } };
+        var a = InFolder("both", "A", "10");
+        var b = InFolder("both", "B", "20");
+        var v1 = InFolder("versions", "V - 720p", "10");
+        var v2 = InFolder("versions", "V - 1080p", "10");
+        var config = Config();
+        config.MovieSettings.AudioSettings = new MediaTypeConfiguration { FetchType = FetchType.All, Volume = 0.4 };
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, config, a, b, v1, v2);
+
+        Assert.Empty(Files(a));
+        Assert.Equal(["Show1__40.mp3"], Files(v1));
+    }
+
+    [Fact]
     public async Task SeasonOneGetsItsThemesWhenTheSeriesHasNone()
     {
         AddAnime(1, "Show");
@@ -296,10 +411,13 @@ public sealed class FileSafetyTests : IDisposable
     public async Task ATooSlowLibraryExpressionEndsTheRunWithoutAnException()
     {
         var config = Config();
-        config.IncludeLibraries = "^(.|A|.)*(.|n|.)*(.|i|.)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*(.*)*#$";
+        config.IncludeLibraries = "^(a|aa)+$";
+        _libraryName = new string('a', 80) + "!";
         using var downloader = CreateDownloader();
 
         await Run(downloader, config);
+
+        Assert.Contains(_log, line => line.Contains("too slow", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -410,14 +528,11 @@ public sealed class FileSafetyTests : IDisposable
     }
 
     // Only where another small file system is given: ANIMETHEMES_SMALL_VOLUME, with less than 12 MB free.
-    [Fact]
+    [SmallVolumeFact]
     public async Task AFullVolumeLeavesNoTheme()
     {
-        if (Environment.GetEnvironmentVariable("ANIMETHEMES_SMALL_VOLUME") is not { Length: > 0 } volume)
-        {
-            return;
-        }
-
+        var volume = Environment.GetEnvironmentVariable(SmallVolumeFactAttribute.Variable)!;
+        Assert.True(new DriveInfo(volume).AvailableFreeSpace < 12_000_000);
         var series = new Series { Id = Guid.NewGuid(), Name = "Show", Path = Directory.CreateDirectory(Path.Combine(volume, "Show")).FullName };
         _media = _ => new ByteArrayContent(new byte[12_000_000]);
         using var downloader = CreateDownloader();
@@ -439,6 +554,22 @@ public sealed class FileSafetyTests : IDisposable
         public Func<MethodInfo, object?[]?, object?> Answer { get; set; } = (_, _) => null;
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => Answer(targetMethod!, args);
+    }
+
+    private sealed class ListLogger(List<string> lines) : Microsoft.Extensions.Logging.ILogger<ScheduledThemeSearchTask>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (lines)
+            {
+                lines.Add(formatter(state, exception));
+            }
+        }
     }
 
     private sealed class Progress(List<double> values) : IProgress<double>
@@ -467,5 +598,19 @@ public sealed class FileSafetyTests : IDisposable
 
         public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
             => Task.Delay(Timeout.Infinite, cancellationToken);
+    }
+}
+
+/// <summary>A test that needs a small file system of its own; skipped, visibly, without one.</summary>
+public sealed class SmallVolumeFactAttribute : FactAttribute
+{
+    public const string Variable = "ANIMETHEMES_SMALL_VOLUME";
+
+    public SmallVolumeFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(Variable)))
+        {
+            Skip = "Set " + Variable + " to a mounted file system with less than 12 MB free";
+        }
     }
 }

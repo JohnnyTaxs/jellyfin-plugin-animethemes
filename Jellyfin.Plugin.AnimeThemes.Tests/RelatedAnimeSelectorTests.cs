@@ -83,6 +83,11 @@ public sealed class RelatedAnimeSelectorTests
             Member(4, "Ranma ½ (2024) 2nd Season", "TV", 2025));
         Assert.Equal(["Ranma ½ Nettouhen"], picked);
 
+        foreach (var remake in new[] { "Show (TV) (2024)", "Show (2024) (TV)" })
+        {
+            Assert.Empty(Pick(Main(1, "Show", 1990, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, remake, "TV", 2024)));
+        }
+
         Assert.Empty(Pick(Main(1, "Kanon", 2002, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, "Kanonball", "TV", 2010)));
     }
 

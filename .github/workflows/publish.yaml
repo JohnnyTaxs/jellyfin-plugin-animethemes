@@ -7,6 +7,10 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+.[0-9]+'
 
+# One release at a time: each one commits to manifest.json on main.
+concurrency:
+  group: release
+
 permissions:
   contents: read
 
@@ -123,27 +127,34 @@ jobs:
           checksum="$(md5sum "$ZIP_PATH" | cut -d ' ' -f 1)"
           source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${zip_name}"
 
-          # The tag checkout is detached; the manifest lives on main.
-          git fetch origin main
-          git checkout -B main origin/main
-
-          jq --arg checksum "$checksum" \
-             --rawfile changelog plugin-changelog.txt \
-             --arg sourceUrl "$source_url" \
-             --arg version "$VERSION" \
-             --arg targetAbi "$TARGET_ABI" \
-             '.[0].versions = ([{
-               checksum: $checksum,
-               changelog: ($changelog | rtrimstr("\n")),
-               targetAbi: $targetAbi,
-               sourceUrl: $sourceUrl,
-               timestamp: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
-               version: $version
-             }] + (.[0].versions | map(select(.version != $version))))' manifest.json > manifest.json.tmp
-          mv manifest.json.tmp manifest.json
-
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add manifest.json
-          git commit -m "Update manifest for ${VERSION}"
-          git push origin main
+
+          # The tag checkout is detached; the manifest lives on main. When somebody else pushes meanwhile, start again from the new main.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+
+            jq --arg checksum "$checksum" \
+               --rawfile changelog plugin-changelog.txt \
+               --arg sourceUrl "$source_url" \
+               --arg version "$VERSION" \
+               --arg targetAbi "$TARGET_ABI" \
+               '.[0].versions = ([{
+                 checksum: $checksum,
+                 changelog: ($changelog | rtrimstr("\n")),
+                 targetAbi: $targetAbi,
+                 sourceUrl: $sourceUrl,
+                 timestamp: (now | strftime("%Y-%m-%dT%H:%M:%SZ")),
+                 version: $version
+               }] + (.[0].versions | map(select(.version != $version))))' manifest.json > manifest.json.tmp
+            mv manifest.json.tmp manifest.json
+
+            git add manifest.json
+            git commit -m "Update manifest for ${VERSION}"
+            if git push origin main; then exit 0; fi
+            echo "Push refused (attempt ${attempt}), trying again"
+            sleep 5
+          done
+          echo "::error::The release is published but manifest.json was not updated"
+          exit 1

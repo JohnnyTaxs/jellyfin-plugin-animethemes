@@ -101,6 +101,11 @@ public abstract class BaseThemeSearchTask
             items = items.Where(it => !it.IsInMixedFolder).ToList();
         }
 
+        // The same for any two items that still end up in one folder. Versions of one movie have the same id: one of
+        // them stands for all.
+        items = WithOwnFolder(items, it => _downloader.GetAniDbId(it));
+        var itemFolders = items.Select(it => it.ContainingFolderPath).ToHashSet(StringComparer.Ordinal);
+
         // Get the anime objects in chunks
         var withoutAniDb = items.Where(it => !_downloader.HasAniDbId(it)).ToList();
         if (withoutAniDb.Count > 0)
@@ -222,7 +227,7 @@ public abstract class BaseThemeSearchTask
             var seriesWithoutThemes = configuration.SeasonThemes
                 ? withoutAniDb.Concat(notFound).OfType<Series>().Where(s => !_downloader.HasThemes(s)).Select(s => s.Id).ToHashSet()
                 : [];
-            await ProcessSeasonsAsync(applicable, itemsWithAnime, seriesWithoutThemes, configuration, progress, cancellationToken).ConfigureAwait(false);
+            await ProcessSeasonsAsync(applicable, itemsWithAnime, seriesWithoutThemes, itemFolders, configuration, progress, cancellationToken).ConfigureAwait(false);
         }
 
         progress.Report(100);
@@ -234,7 +239,7 @@ public abstract class BaseThemeSearchTask
     /// Gives each season its own themes (option "Themes per season"), or removes them when the option is off and
     /// "Enforce conformity" is on.
     /// </summary>
-    private async Task ProcessSeasonsAsync(List<BaseItem> applicable, List<ItemWithAnime> itemsWithAnime, HashSet<Guid> seriesWithoutThemes, PluginConfiguration configuration, IProgress<double> progress, CancellationToken cancellationToken)
+    private async Task ProcessSeasonsAsync(List<BaseItem> applicable, List<ItemWithAnime> itemsWithAnime, HashSet<Guid> seriesWithoutThemes, HashSet<string> itemFolders, PluginConfiguration configuration, IProgress<double> progress, CancellationToken cancellationToken)
     {
         if (!configuration.SeasonThemes && !configuration.ForceSync)
         {
@@ -251,6 +256,9 @@ public abstract class BaseThemeSearchTask
             },
             applicable).OfType<Season>().Where(s => !string.IsNullOrEmpty(s.Path)).ToList();
         // @formatter:on
+
+        // A season in its series' folder would share the series' theme folder.
+        seasons = WithOwnFolder(seasons.Where(s => !itemFolders.Contains(s.ContainingFolderPath)).ToList(), GetAniListId);
 
         if (!configuration.SeasonThemes)
         {
@@ -276,7 +284,7 @@ public abstract class BaseThemeSearchTask
                 s.Id,
                 s.SeriesId,
                 s.IndexNumber,
-                s.TryGetProviderId("AniList", out var raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null))
+                GetAniListId(s)))
             .ToList();
         var withId = infos.Where(i => i.AniListId.HasValue).ToList();
         _logger.LogInformation("Themes per season: {Count} of {Total} seasons have an AniList id", withId.Count, infos.Count);
@@ -302,11 +310,12 @@ public abstract class BaseThemeSearchTask
         var byId = seasons.ToDictionary(s => s.Id);
         if (configuration.ForceSync)
         {
-            // Seasons whose ID was corrected to the series' own anime: the themes of the wrong one go.
+            // Seasons whose ID was corrected to the series' own anime: the themes of the wrong one go, where the series
+            // has its own to play instead.
+            var seriesById = itemsWithAnime.Where(it => it.Item is Series).DistinctBy(it => it.Item.Id).ToDictionary(it => it.Item.Id, it => it.Item);
             foreach (var id in SeasonThemePlanner.PlayingTheSeriesThemes(withId, animeByAniList, seriesOwnAnimeIds))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                await _downloader.RemoveManagedThemes(byId[id], cancellationToken).ConfigureAwait(false);
+                await _downloader.RemoveThemesReplacedBySeries(byId[id], seriesById[byId[id].SeriesId], configuration, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -331,6 +340,32 @@ public abstract class BaseThemeSearchTask
 
             progress.Report(50 + (Interlocked.Increment(ref done) / (double)plan.Count * 50));
         }).ConfigureAwait(false);
+    }
+
+    private static int? GetAniListId(Season season)
+        => season.TryGetProviderId("AniList", out var raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
+
+    /// <summary>
+    /// Leaves one item per folder: each run writes and cleans a folder for one item only.
+    /// </summary>
+    /// <returns>The items alone in their folder, and the first of those that share both folder and external ID.</returns>
+    private List<T> WithOwnFolder<T>(IReadOnlyList<T> items, Func<T, int?> getId)
+        where T : BaseItem
+    {
+        var result = new List<T>();
+        foreach (var group in items.GroupBy(it => it.ContainingFolderPath, StringComparer.Ordinal))
+        {
+            if (group.Select(getId).Distinct().Count() == 1)
+            {
+                result.Add(group.First());
+            }
+            else
+            {
+                _logger.LogInformation("Skipping {Names}: different items in one folder, {Folder}", group.Select(it => it.Name).Take(20), group.Key);
+            }
+        }
+
+        return result;
     }
 
     private List<BaseItem> GetApplicableItems(PluginConfiguration configuration)

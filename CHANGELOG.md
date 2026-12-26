@@ -6,19 +6,24 @@ What gets deleted ("Enforce conformity"):
 
 - `theme.mp3` in an item's folder is never deleted any more: the README said only this plugin's own files are, but that
   one went too, whoever had made it.
-- When the lookup of the later seasons fails, their themes stay (they were deleted and downloaded again at a later run).
-  The same when AnimeThemes answers with an anime without any theme; the fetch behaviour "Don't download" still removes.
+- When the lookup of the later seasons fails or its answer lacks one of them, their themes stay (they were deleted and
+  downloaded again at a later run). The same when an anime comes back without any theme. "Don't download" still removes.
+- Videos are not removed because only audio is wanted now (or the other way round) until the wanted ones are there.
 - Only `<name>__<0-100>.mp3/.webm` counts as this plugin's own: a file like `song__2026.mp3` is safe.
-- When a season's AniList id is corrected to the series' own anime, the themes of the wrong anime are removed.
+- When a season's AniList id is corrected to the series' own anime, the themes of the wrong anime are removed, once
+  the series has its own to play instead.
 - A `theme-music` or `backdrops` folder that is a link is left alone: nothing written, deleted or changed behind it.
-- Movies that share one folder are skipped: Jellyfin reads no themes there, and they deleted each other's.
+- Movies that share one folder are skipped: Jellyfin reads no themes there, and they deleted each other's. So are any
+  other items that end up in the same folder.
 
 Downloads:
 
 - A theme gets its name only when complete. Between two file systems (the temp folder and a NAS share) the old "move" was
   a copy, and one that stopped half way left a broken theme that counted as valid. A broken file from an older version
   must be deleted by hand; the next run downloads it again.
+- A file that appears under the theme's name during the download is kept, not replaced.
 - 30 minutes for a whole theme: the old limit ended with the response headers, and a stalled download blocked the task.
+  (A network share that hangs can still block it: that is up to the operating system.)
 - The theme folder is created only for a finished file, and an item's folder that disappeared is not created again.
 - Themes written before a run is cancelled are registered.
 - Audio: a video without audio no longer hides another video of the same theme that has it.
