@@ -86,7 +86,7 @@ public sealed class PollyResilienceHandler : DelegatingHandler
         BackoffType = DelayBackoffType.Exponential,
         UseJitter = true,
         Delay = baseDelay,
-        DelayGenerator = args => ValueTask.FromResult(GetRetryAfter(args.Outcome.Result)),
+        DelayGenerator = args => ValueTask.FromResult(GetRetryAfter(args.Outcome.Result, baseDelay)),
         OnRetry = args =>
         {
             _logger.LogDebug(
@@ -103,7 +103,7 @@ public sealed class PollyResilienceHandler : DelegatingHandler
         }
     };
 
-    private static TimeSpan? GetRetryAfter(HttpResponseMessage? response)
+    private static TimeSpan? GetRetryAfter(HttpResponseMessage? response, TimeSpan minimum)
     {
         var retryAfter = response?.Headers.RetryAfter;
         if (retryAfter is null)
@@ -120,6 +120,12 @@ public sealed class PollyResilienceHandler : DelegatingHandler
         {
             var untilDate = date - DateTimeOffset.UtcNow;
             wait = untilDate > TimeSpan.Zero ? untilDate : TimeSpan.Zero;
+        }
+
+        // "Retry-After: 0" must not turn the retries into a burst.
+        if (wait < minimum)
+        {
+            wait = minimum;
         }
 
         return wait > _maxRetryAfter ? _maxRetryAfter : wait;

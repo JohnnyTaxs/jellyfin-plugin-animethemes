@@ -33,9 +33,8 @@ public abstract class BaseThemeSearchTask
     /// </summary>
     /// <param name="libraryManager">Library manager.</param>
     /// <param name="downloader">Downloader.</param>
-    /// <param name="userManager">Use manager.</param>
     /// <param name="logger">Logger.</param>
-    protected BaseThemeSearchTask(ILibraryManager libraryManager, AnimeThemesDownloader downloader, IUserManager userManager, ILogger logger)
+    protected BaseThemeSearchTask(ILibraryManager libraryManager, AnimeThemesDownloader downloader, ILogger logger)
     {
         _libraryManager = libraryManager;
         _downloader = downloader;
@@ -48,18 +47,27 @@ public abstract class BaseThemeSearchTask
     /// <param name="progress">Progress indicator.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that runs until the process is done.</returns>
-    protected async Task FindAndProcessAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    protected Task FindAndProcessAsync(IProgress<double> progress, CancellationToken cancellationToken)
+        => FindAndProcessAsync(Plugin.Instance!.Configuration, progress, cancellationToken);
+
+    /// <summary>
+    /// Processes all relevant items with a configuration.
+    /// </summary>
+    /// <param name="configuration">The plugin configuration.</param>
+    /// <param name="progress">Progress indicator.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that runs until the process is done.</returns>
+    internal async Task FindAndProcessAsync(PluginConfiguration configuration, IProgress<double> progress, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Starting theme search");
-        var configuration = Plugin.Instance!.Configuration;
         List<BaseItem> applicable;
         try
         {
             applicable = GetApplicableItems(configuration);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (e is ArgumentException or RegexMatchTimeoutException)
         {
-            _logger.LogError(e, "Invalid library include/exclude regular expression in the plugin configuration -- aborting");
+            _logger.LogError(e, "Invalid or too slow library include/exclude regular expression in the plugin configuration -- aborting");
             return;
         }
 
@@ -80,6 +88,19 @@ public abstract class BaseThemeSearchTask
             applicable);
         // @formatter:on
 
+        // Jellyfin reads no themes from a folder that holds several movies, and there each movie's cleanup would delete
+        // the others' files.
+        var libraryAniDbIds = items.Select(_downloader.GetAniDbId).OfType<int>().ToHashSet();
+        var sharedFolder = items.Where(it => it.IsInMixedFolder).ToList();
+        if (sharedFolder.Count > 0)
+        {
+            _logger.LogInformation(
+                "Skipping {Count} items without a folder of their own: {Names}",
+                sharedFolder.Count,
+                sharedFolder.Select(it => it.Name).Take(20));
+            items = items.Where(it => !it.IsInMixedFolder).ToList();
+        }
+
         // Get the anime objects in chunks
         var withoutAniDb = items.Where(it => !_downloader.HasAniDbId(it)).ToList();
         if (withoutAniDb.Count > 0)
@@ -98,12 +119,13 @@ public abstract class BaseThemeSearchTask
             _logger.LogInformation("Skipping {Count} items that already have themes (\"Enforce conformity\" re-checks them)", satisfied);
         }
 
-        var libraryAniDbIds = items.Select(_downloader.GetAniDbId).OfType<int>().ToHashSet();
         var itemsWithAnime = new List<ItemWithAnime>();
         var chunks = toUpdate
             .Chunk(ChunkSize)
             .ToList();
         var lookedUp = new List<BaseItem>();
+        var refusedChunks = 0;
+        var apiUnavailable = false;
         for (var index = 0; index < chunks.Count; index++)
         {
             var chunk = chunks[index];
@@ -118,8 +140,16 @@ public abstract class BaseThemeSearchTask
             }
             catch (AnimeThemesApiException e)
             {
-                // Every chunk sends the same query to the same API: when one fails after the retries, the others
-                // would too. One line per run, no stack trace, so a long outage does not flood the log.
+                // Every chunk sends the same query to the same API: when it is unavailable after the retries, the others
+                // would fail too. One line, no stack trace, so a long outage does not flood the log. A refusal may
+                // instead come from one item's data: the other chunks go on, unless a second one is refused.
+                if (!e.IsTransient && ++refusedChunks < 2)
+                {
+                    _logger.LogWarning("AnimeThemes lookup of {Count} items failed: {Reason}. Going on with the others", chunk.Length, e.Message);
+                    continue;
+                }
+
+                apiUnavailable = true;
                 var skipped = chunks.Skip(index).Sum(c => c.Length);
                 _logger.LogWarning(
                     "AnimeThemes lookup stopped: {Reason}. Skipped {Skipped} of {Total} items ({Chunks} of {TotalChunks} chunks); the next run will try again",
@@ -153,12 +183,15 @@ public abstract class BaseThemeSearchTask
         int count = itemsWithAnime.Count;
         var parallelism = Math.Clamp(configuration.DegreeOfParallelism, 1, 32);
 
+        // With "Themes per season" the series and movies are the first half of the work.
+        var share = configuration.SeasonThemes ? 50.0 : 100.0;
+
         // Process in parallel
         await Parallel.ForEachAsync(itemsWithAnime, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = parallelism }, async (item, ct) =>
         {
             try
             {
-                await _downloader.HandleAsync(item.Item, item.Anime, configuration, ct).ConfigureAwait(false);
+                await _downloader.HandleAsync(item.Item, item.Anime, configuration, ct, item.IsComplete).ConfigureAwait(false);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -170,7 +203,7 @@ public abstract class BaseThemeSearchTask
             try
             {
                 counter++;
-                progress.Report(counter / (double)count * 100);
+                progress.Report(counter / (double)count * share);
             }
             finally
             {
@@ -178,7 +211,21 @@ public abstract class BaseThemeSearchTask
             }
         }).ConfigureAwait(false);
 
-        await ProcessSeasonsAsync(applicable, itemsWithAnime, configuration, cancellationToken).ConfigureAwait(false);
+        if (configuration.SeasonThemes && apiUnavailable)
+        {
+            _logger.LogInformation("Themes per season skipped this run: AnimeThemes is unavailable");
+        }
+        else
+        {
+            // Series that certainly have no themes to fall back on: not on AnimeThemes (or no AniDB id), and none of
+            // somebody else's either.
+            var seriesWithoutThemes = configuration.SeasonThemes
+                ? withoutAniDb.Concat(notFound).OfType<Series>().Where(s => !_downloader.HasThemes(s)).Select(s => s.Id).ToHashSet()
+                : [];
+            await ProcessSeasonsAsync(applicable, itemsWithAnime, seriesWithoutThemes, configuration, progress, cancellationToken).ConfigureAwait(false);
+        }
+
+        progress.Report(100);
 
         _logger.LogInformation("Ending theme search ({Count})", count);
     }
@@ -187,7 +234,7 @@ public abstract class BaseThemeSearchTask
     /// Gives each season its own themes (option "Themes per season"), or removes them when the option is off and
     /// "Enforce conformity" is on.
     /// </summary>
-    private async Task ProcessSeasonsAsync(List<BaseItem> applicable, List<ItemWithAnime> itemsWithAnime, PluginConfiguration configuration, CancellationToken cancellationToken)
+    private async Task ProcessSeasonsAsync(List<BaseItem> applicable, List<ItemWithAnime> itemsWithAnime, HashSet<Guid> seriesWithoutThemes, PluginConfiguration configuration, IProgress<double> progress, CancellationToken cancellationToken)
     {
         if (!configuration.SeasonThemes && !configuration.ForceSync)
         {
@@ -250,14 +297,25 @@ public abstract class BaseThemeSearchTask
             .GroupBy(it => it.Item.Id)
             .ToDictionary(
                 g => g.Key,
-                g => (IReadOnlySet<int>)g.SelectMany(it => it.Anime.Where(a => a.AniDbId == _downloader.GetAniDbId(it.Item))).Select(a => a.Id).ToHashSet());
+                g => (IReadOnlySet<int>)g.SelectMany(it => it.Anime.Where(a => _downloader.GetAniDbId(it.Item) is { } id && a.HasAniDbId(id))).Select(a => a.Id).ToHashSet());
 
         var byId = seasons.ToDictionary(s => s.Id);
-        var plan = SeasonThemePlanner.Plan(withId, animeByAniList, seriesOwnAnimeIds)
+        if (configuration.ForceSync)
+        {
+            // Seasons whose ID was corrected to the series' own anime: the themes of the wrong one go.
+            foreach (var id in SeasonThemePlanner.PlayingTheSeriesThemes(withId, animeByAniList, seriesOwnAnimeIds))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await _downloader.RemoveManagedThemes(byId[id], cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var plan = SeasonThemePlanner.Plan(withId, animeByAniList, seriesOwnAnimeIds, seriesWithoutThemes)
             .Where(p => _downloader.NeedsThemes(byId[p.SeasonId], configuration))
             .ToList();
         _logger.LogInformation("Themes per season: {Count} seasons get themes of their own", plan.Count);
 
+        var done = 0;
         var parallelism = Math.Clamp(configuration.DegreeOfParallelism, 1, 32);
         await Parallel.ForEachAsync(plan, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = parallelism }, async (entry, ct) =>
         {
@@ -270,6 +328,8 @@ public abstract class BaseThemeSearchTask
             {
                 _logger.LogError(e, "[{Id}] Failed to process {Series} {Name}", season.Id, season.SeriesName, season.Name);
             }
+
+            progress.Report(50 + (Interlocked.Increment(ref done) / (double)plan.Count * 50));
         }).ConfigureAwait(false);
     }
 

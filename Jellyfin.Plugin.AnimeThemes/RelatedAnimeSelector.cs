@@ -15,7 +15,8 @@ namespace Jellyfin.Plugin.AnimeThemes;
 /// An AnimeThemes series is a whole franchise: besides the seasons it holds spin-offs (Railgun next to Index,
 /// Vigilantes next to My Hero Academia), crossovers (Isekai Quartet) and remakes. A related anime is kept only when
 /// its romaji title starts with the base title of the library's anime (without season markers or subtitle), it
-/// premiered the same year or later, and its format is wanted by the mode. On 217 series of a real library this kept
+/// premiered the same year or later, and its format is wanted by the mode. This is a heuristic: a spin-off named like
+/// "base title + something" passes it (Gundam Seed next to Gundam, Love Live! Sunshine!! next to Love Live!). On 217 series of a real library this kept
 /// every later season and none of the spin-offs and crossovers listed above.
 /// </remarks>
 public static class RelatedAnimeSelector
@@ -61,7 +62,7 @@ public static class RelatedAnimeSelector
 
         return members
             .Where(m => m.Id != anime.Id)
-            .Where(m => m.AniDbId is { } id && !libraryAniDbIds.Contains(id))
+            .Where(m => m.AniDbId is { } id && !libraryAniDbIds.Contains(id) && m.AllAniDbIds?.Any(libraryAniDbIds.Contains) != true)
             .Where(m => mode == RelatedAnimeMode.LaterSeasonsAndSpecials || (m.Format is { } format && _seasonFormats.Contains(format)))
             .Where(m => anime.Year is not { } year || m.Year is not { } memberYear || memberYear >= year)
             .Where(m =>
@@ -73,7 +74,8 @@ public static class RelatedAnimeSelector
 
                 return m.Year is { } memberYear && memberYear >= year;
             })
-            .Where(m => Normalize(m.Name).StartsWith(prefix, StringComparison.Ordinal))
+            .Where(m => GetTitleYear(m.Name) is not { } remake || remake == titleYear || remake == anime.Year)
+            .Where(m => IsSameShow(Normalize(m.Name), prefix))
             .DistinctBy(m => m.Id);
     }
 
@@ -90,6 +92,11 @@ public static class RelatedAnimeSelector
         // "IS: Infinite Stratos" would become "is", a prefix of too many titles: keep the subtitle then.
         return withoutSubtitle.Length >= 4 || withoutSubtitle.Length == withoutSeason.Length ? withoutSubtitle : withoutSeason;
     }
+
+    // The base title, alone or followed by something that is not the rest of a longer word ("Kanon", "Kanonball").
+    private static bool IsSameShow(string title, string prefix)
+        => title.StartsWith(prefix, StringComparison.Ordinal)
+            && (title.Length == prefix.Length || !char.IsLetterOrDigit(title[prefix.Length]) || !char.IsLetterOrDigit(prefix[^1]));
 
     private static int? GetTitleYear(string title)
     {

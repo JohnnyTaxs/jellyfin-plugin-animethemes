@@ -1,5 +1,47 @@
 # Changelog
 
+## 8.5.0 - Safer files
+
+What gets deleted ("Enforce conformity"):
+
+- `theme.mp3` in an item's folder is never deleted any more: the README said only this plugin's own files are, but that
+  one went too, whoever had made it.
+- When the lookup of the later seasons fails, their themes stay (they were deleted and downloaded again at a later run).
+  The same when AnimeThemes answers with an anime without any theme; the fetch behaviour "Don't download" still removes.
+- Only `<name>__<0-100>.mp3/.webm` counts as this plugin's own: a file like `song__2026.mp3` is safe.
+- When a season's AniList id is corrected to the series' own anime, the themes of the wrong anime are removed.
+- A `theme-music` or `backdrops` folder that is a link is left alone: nothing written, deleted or changed behind it.
+- Movies that share one folder are skipped: Jellyfin reads no themes there, and they deleted each other's.
+
+Downloads:
+
+- A theme gets its name only when complete. Between two file systems (the temp folder and a NAS share) the old "move" was
+  a copy, and one that stopped half way left a broken theme that counted as valid. A broken file from an older version
+  must be deleted by hand; the next run downloads it again.
+- 30 minutes for a whole theme: the old limit ended with the response headers, and a stalled download blocked the task.
+- The theme folder is created only for a finished file, and an item's folder that disappeared is not created again.
+- Themes written before a run is cancelled are registered.
+- Audio: a video without audio no longer hides another video of the same theme that has it.
+
+Lookups:
+
+- Titles with `(TV)` or a year find their later seasons (Black Clover, the Ranma 1/2 remake), by Zenrac (#14). A remake
+  with another year in its title is not a later season. The match is still a comparison of titles: a spin-off whose title
+  starts with the show's (Gundam Seed next to Gundam) passes it.
+- An anime with several AniDB ids is recognised by any of them.
+- A chunk of items the API refuses no longer stops the others, unless a second one is refused.
+- Season 1 gets its own themes when the series certainly has none.
+- `Retry-After: 0` no longer turns the retries into a burst.
+
+Settings and task:
+
+- Without "Enforce conformity", movies are checked against the movie settings (they were against the series').
+- The configuration page accepts regular expressions only .NET understands, after asking; one too slow is a logged error.
+- The task's progress includes the seasons. Its description no longer promises a run after every library scan.
+
+Releases: version 7.0.2 (built for .NET 10, offered to Jellyfin 10.11) is no longer in the catalog. A release now needs the
+tests, a tag on `main` and the same version in the DLL; the workflow's actions are pinned.
+
 ## 8.4.0 - Transitions as a fallback
 
 - New option per media type, "If nothing is left, use themes that fade into the episode" (off by default). With

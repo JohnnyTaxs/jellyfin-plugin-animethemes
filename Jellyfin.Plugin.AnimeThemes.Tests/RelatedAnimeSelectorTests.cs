@@ -72,6 +72,26 @@ public sealed class RelatedAnimeSelectorTests
     }
 
     [Fact]
+    public void ARemakeWithAnotherYearInItsTitleAndALongerWordStayOut()
+    {
+        var picked = Pick(
+            Main(1, "Ranma ½", 1989, 2000),
+            RelatedAnimeMode.LaterSeasons,
+            [2000],
+            Member(2, "Ranma ½ Nettouhen", "TV", 1989),
+            Member(3, "Ranma ½ (2024)", "TV", 2024),
+            Member(4, "Ranma ½ (2024) 2nd Season", "TV", 2025));
+        Assert.Equal(["Ranma ½ Nettouhen"], picked);
+
+        Assert.Empty(Pick(Main(1, "Kanon", 2002, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, "Kanonball", "TV", 2010)));
+    }
+
+    // Known limit of comparing titles, documented in the README: not a wish, a reminder.
+    [Fact]
+    public void ASpinOffWhoseTitleStartsWithTheShowsPasses()
+        => Assert.Single(Pick(Main(1, "Mobile Suit Gundam", 1979, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, "Mobile Suit Gundam Seed", "TV", 2002)));
+
+    [Fact]
     public void TvSuffixMatchesLaterSeasonNamed2ndSeason()
     {
         var blackClover = Main(1, "Black Clover (TV)", 2017, 12665);

@@ -90,7 +90,8 @@ public sealed class AnimeThemesApi : IDisposable
         }
         """;
 
-    // The API allows 90 requests per minute; one per second leaves room for the retries of the resilience handler.
+    // The API allows 90 requests per minute; one lookup per second leaves room for its retries,
+    // which the resilience handler spaces on its own (never less than its base delay after a Retry-After).
     private static readonly TimeSpan _defaultMinInterval = TimeSpan.FromSeconds(1);
 
     private readonly HttpClient _client;
@@ -220,7 +221,8 @@ public sealed class AnimeThemesApi : IDisposable
                         a.Title?.Romaji ?? a.Slug ?? string.Empty,
                         a.Format,
                         a.Year,
-                        (a.Resources ?? []).FirstOrDefault(r => r.Site == Sites.ANIDB && r.ExternalId.HasValue)?.ExternalId))
+                        AniDbIds(a).Cast<int?>().FirstOrDefault(),
+                        AniDbIds(a) is { Count: > 1 } several ? several : null))
                     .ToArray();
             }
         }
@@ -297,7 +299,7 @@ public sealed class AnimeThemesApi : IDisposable
     }
 
     /// <summary>
-    /// Spaces the requests by at least <see cref="_minInterval"/>, so a large library stays within the rate limit.
+    /// Spaces the lookups (not their retries) by at least <see cref="_minInterval"/>, so a large library stays within the rate limit.
     /// </summary>
     private async Task ThrottleAsync(CancellationToken cancellationToken)
     {
@@ -317,6 +319,9 @@ public sealed class AnimeThemesApi : IDisposable
             _throttle.Release();
         }
     }
+
+    private static List<int> AniDbIds(GqlAnime anime)
+        => (anime.Resources ?? []).Where(r => r.Site == Sites.ANIDB).Select(r => r.ExternalId).OfType<int>().ToList();
 
     private static Anime ToAnime(GqlAnime anime)
     {
