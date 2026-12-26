@@ -301,6 +301,12 @@ public sealed class FileSafetyTests : IDisposable
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
         Assert.True(File.Exists(video));
 
+        // Nothing passes the audio filters: no replacement either.
+        var noOpenings = Config();
+        noOpenings.AudioSettings.IgnoreOPs = true;
+        await downloader.HandleAsync(series, [OneTheme("Show1")], noOpenings, CancellationToken.None);
+        Assert.True(File.Exists(video));
+
         _media = _ => new StringContent("media");
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
         Assert.False(File.Exists(video));
@@ -314,6 +320,8 @@ public sealed class FileSafetyTests : IDisposable
     {
         var series = CreateSeries("Show", 10);
         var elsewhere = Folder("elsewhere");
+        var untouched = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(elsewhere, untouched);
         _media = _ =>
         {
             if (link)
@@ -331,7 +339,9 @@ public sealed class FileSafetyTests : IDisposable
 
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
 
+        // The time shows that not even a temporary file was written there.
         Assert.Empty(Directory.GetFileSystemEntries(elsewhere));
+        Assert.Equal(untouched, Directory.GetLastWriteTimeUtc(elsewhere));
         if (!link)
         {
             Assert.Equal("old", await File.ReadAllTextAsync(Path.Combine(series.Path, "theme-music", "Show1__40.mp3")));
@@ -358,6 +368,22 @@ public sealed class FileSafetyTests : IDisposable
         Assert.Equal(["Show1__40.mp3"], Files(v1));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASeasonInAFolderOfSkippedSeriesDeletesNothing(bool trailingSlash)
+    {
+        var a = CreateSeries("Show", 10);
+        var b = CreateSeries("Show", 20);
+        Put(a, "Show1__40.mp3");
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = a.Id, IndexNumber = 1, Path = a.Path + (trailingSlash ? "/" : string.Empty) };
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, Config(), a, b, season);
+
+        Assert.Equal(["Show1__40.mp3"], Files(a));
+    }
+
     [Fact]
     public async Task SeasonOneGetsItsThemesWhenTheSeriesHasNone()
     {
@@ -378,7 +404,7 @@ public sealed class FileSafetyTests : IDisposable
     public async Task ARefusedChunkDoesNotStopTheOthers()
     {
         AddAnime(1, "Show");
-        var items = Enumerable.Range(1000, 50).Select(id => (BaseItem)new Series { Id = Guid.NewGuid(), Name = "x" + id, Path = _root, ProviderIds = { ["AniDB"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) } }).ToList();
+        var items = Enumerable.Range(1000, 50).Select(id => (BaseItem)new Series { Id = Guid.NewGuid(), Name = "x" + id, Path = Folder("x" + id), ProviderIds = { ["AniDB"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) } }).ToList();
         var last = CreateSeries("Show", 10);
         items.Add(last);
         _apiOverride = body => body.Contains("1000", StringComparison.Ordinal) ? "{\"data\":null,\"errors\":[{\"message\":\"bad\"}]}" : Api(body);
@@ -386,6 +412,7 @@ public sealed class FileSafetyTests : IDisposable
 
         await Run(downloader, Config(), [.. items]);
 
+        Assert.Contains(_log, line => line.Contains("Going on with the others", StringComparison.Ordinal));
         Assert.Equal(["Show1__40.mp3"], Files(last));
     }
 

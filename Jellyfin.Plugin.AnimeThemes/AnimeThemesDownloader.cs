@@ -388,8 +388,8 @@ public class AnimeThemesDownloader : IDisposable
             // (an old version whose replacement failed, or videos when only audio is wanted now and its download fails).
             if (configuration.ForceSync)
             {
-                changed.Value |= CleanUp(MediaType.Video, videos, audios is null, collectionTypeConfig.VideoSettings, anime, item, isComplete);
-                changed.Value |= CleanUp(MediaType.Audio, audios, videos is null, collectionTypeConfig.AudioSettings, anime, item, isComplete);
+                changed.Value |= CleanUp(MediaType.Video, videos, CanDrop(audios, collectionTypeConfig.AudioSettings), collectionTypeConfig.VideoSettings, anime, item, isComplete);
+                changed.Value |= CleanUp(MediaType.Audio, audios, CanDrop(videos, collectionTypeConfig.VideoSettings), collectionTypeConfig.AudioSettings, anime, item, isComplete);
             }
         }
         finally
@@ -408,14 +408,18 @@ public class AnimeThemesDownloader : IDisposable
         }
     }
 
+    // A media type switched off is removed when the other one is off too, or is really there to take its place.
+    private static bool CanDrop(string[]? otherType, MediaTypeConfiguration otherSettings)
+        => otherSettings.FetchType == FetchType.None || otherType is { Length: > 0 };
+
     /// <summary>
-    /// Removes the obsolete files of one media type, when nothing about the item is in doubt.
+    /// Removes the obsolete files of one media type, when nothing about them is in doubt.
     /// </summary>
-    private bool CleanUp(MediaType type, string[]? wanted, bool otherTypeFailed, MediaTypeConfiguration settings, IReadOnlyCollection<Anime> anime, BaseItem item, bool isComplete)
+    private bool CleanUp(MediaType type, string[]? wanted, bool canDrop, MediaTypeConfiguration settings, IReadOnlyCollection<Anime> anime, BaseItem item, bool isComplete)
     {
         if (settings.FetchType == FetchType.None)
         {
-            return !otherTypeFailed && CleanDirectory(item, type, []);
+            return canDrop && CleanDirectory(item, type, []);
         }
 
         if (wanted is null)
@@ -681,6 +685,14 @@ public class AnimeThemesDownloader : IDisposable
 
     private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
 
+    private static void ThrowIfLink(string directory)
+    {
+        if (IsLink(directory))
+        {
+            throw new IOException($"{directory} is a link");
+        }
+    }
+
     private bool TryDeleteFile(BaseItem series, string path)
     {
         try
@@ -815,16 +827,15 @@ public class AnimeThemesDownloader : IDisposable
                 throw new DirectoryNotFoundException($"{item.ContainingFolderPath} no longer exists");
             }
 
+            // The download may have taken long: look again before anything is written there.
             createdDirectory = !Directory.Exists(directory);
             Directory.CreateDirectory(directory);
+            ThrowIfLink(directory);
             await CopyToDiskAsync(tempOutput, staged, deadline.Token).ConfigureAwait(false);
 
-            // The download may have taken long: look again before the file gets its name, and never replace one.
+            // And again before the file gets its name, never to replace one.
             deadline.Token.ThrowIfCancellationRequested();
-            if (IsLink(directory))
-            {
-                throw new IOException($"{directory} has become a link");
-            }
+            ThrowIfLink(directory);
 
             if (File.Exists(path))
             {
@@ -832,7 +843,9 @@ public class AnimeThemesDownloader : IDisposable
                 return DownloadResult.Exists;
             }
 
-            File.Move(staged, path, overwrite: false);
+            // With "overwrite: true" this is only ever a rename inside one folder, which cannot leave half a file. Without
+            // it, .NET falls back to a hard link and then to a copy onto the final name when the rename fails.
+            File.Move(staged, path, overwrite: true);
             AlignPermissions(item.ContainingFolderPath, path);
             _logger.LogInformation("[{Id}] Successfully downloaded theme: {Path}", item.Id, path);
         }

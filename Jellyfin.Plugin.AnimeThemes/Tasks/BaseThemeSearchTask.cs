@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -91,6 +92,8 @@ public abstract class BaseThemeSearchTask
         // Jellyfin reads no themes from a folder that holds several movies, and there each movie's cleanup would delete
         // the others' files.
         var libraryAniDbIds = items.Select(_downloader.GetAniDbId).OfType<int>().ToHashSet();
+        // The folders of all of them, also of those skipped below: no season may use one.
+        var itemFolders = items.Select(FolderOf).ToHashSet(StringComparer.Ordinal);
         var sharedFolder = items.Where(it => it.IsInMixedFolder).ToList();
         if (sharedFolder.Count > 0)
         {
@@ -104,7 +107,6 @@ public abstract class BaseThemeSearchTask
         // The same for any two items that still end up in one folder. Versions of one movie have the same id: one of
         // them stands for all.
         items = WithOwnFolder(items, it => _downloader.GetAniDbId(it));
-        var itemFolders = items.Select(it => it.ContainingFolderPath).ToHashSet(StringComparer.Ordinal);
 
         // Get the anime objects in chunks
         var withoutAniDb = items.Where(it => !_downloader.HasAniDbId(it)).ToList();
@@ -258,7 +260,7 @@ public abstract class BaseThemeSearchTask
         // @formatter:on
 
         // A season in its series' folder would share the series' theme folder.
-        seasons = WithOwnFolder(seasons.Where(s => !itemFolders.Contains(s.ContainingFolderPath)).ToList(), GetAniListId);
+        seasons = WithOwnFolder(seasons.Where(s => !itemFolders.Contains(FolderOf(s))).ToList(), GetAniListId);
 
         if (!configuration.SeasonThemes)
         {
@@ -345,6 +347,8 @@ public abstract class BaseThemeSearchTask
     private static int? GetAniListId(Season season)
         => season.TryGetProviderId("AniList", out var raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
 
+    private static string FolderOf(BaseItem item) => Path.TrimEndingDirectorySeparator(item.ContainingFolderPath ?? string.Empty);
+
     /// <summary>
     /// Leaves one item per folder: each run writes and cleans a folder for one item only.
     /// </summary>
@@ -353,7 +357,7 @@ public abstract class BaseThemeSearchTask
         where T : BaseItem
     {
         var result = new List<T>();
-        foreach (var group in items.GroupBy(it => it.ContainingFolderPath, StringComparer.Ordinal))
+        foreach (var group in items.GroupBy(FolderOf, StringComparer.Ordinal))
         {
             if (group.Select(getId).Distinct().Count() == 1)
             {

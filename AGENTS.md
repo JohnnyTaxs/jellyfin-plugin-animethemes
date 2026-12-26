@@ -87,7 +87,10 @@ or an id from there into this repository, a pull request or a release.
 
 - The temp folder and the media are usually on different file systems, where `File.Move` is a copy onto the final name:
   copy next to the target under a temporary name (`.animethemes-*.tmp`), then rename (8.5.0).
-- Under "Enforce conformity" delete only on certainty: every lookup and download of the item succeeded, the answer had
-  themes, and the name is the plugin's own.
+- Under "Enforce conformity" delete only on certainty: every lookup of the item and every download of that media
+  type succeeded, each anime had themes, and the name is the plugin's own. A media type switched off goes only when the
+  other one is off too or really has files.
+- Publish with `File.Move(..., overwrite: true)` right after an existence check: it is a rename. `overwrite: false`
+  falls back to a copy onto the final name when the rename fails.
 - The scheduled task runs 12 hours after its last run ended, so its hours drift. An unavailable API is one warning per
   run, "AnimeThemes lookup stopped: ..."; a failed lookup of later seasons is one per chunk of 50 items.
