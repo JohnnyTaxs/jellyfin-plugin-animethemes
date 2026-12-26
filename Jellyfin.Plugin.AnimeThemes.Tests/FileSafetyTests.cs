@@ -249,6 +249,8 @@ public sealed class FileSafetyTests : IDisposable
         var series = CreateSeries("Show", 10);
         var season = CreateSeason(series, 1, 100);
         Put(season, "Show1__40.mp3");
+        var video = Path.Combine(Directory.CreateDirectory(Path.Combine(season.Path, "backdrops")).FullName, "Show1__0.webm");
+        await File.WriteAllTextAsync(video, "old");
         _media = _ => null;
         var config = Config();
         config.SeasonThemes = true;
@@ -258,6 +260,13 @@ public sealed class FileSafetyTests : IDisposable
 
         Assert.Empty(Files(series));
         Assert.Equal(["Show1__40.mp3"], Files(season));
+        Assert.True(File.Exists(video));
+
+        // Once the series has its audio, both go: videos are switched off.
+        _media = _ => new StringContent("media");
+        await Run(downloader, config, series, season);
+        Assert.Empty(Files(season));
+        Assert.False(File.Exists(video));
     }
 
     [Theory]

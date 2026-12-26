@@ -159,7 +159,7 @@ public class AnimeThemesDownloader : IDisposable
 
     /// <summary>
     /// Removes a season's managed themes that the series' own replace: per media type, only when the series has a theme
-    /// file of that type to play instead, or when the type is not wanted at all.
+    /// file of that type to play instead; a type switched off goes when the other one is there, or off too.
     /// </summary>
     /// <param name="season">The season, whose anime is the series' own.</param>
     /// <param name="series">Its series, already processed in this run.</param>
@@ -170,12 +170,16 @@ public class AnimeThemesDownloader : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var removed = false;
-        if (configuration.AudioSettings.FetchType == FetchType.None || HasThemeFile(series, MediaType.Audio))
+        var hasAudio = HasThemeFile(series, MediaType.Audio);
+        var hasVideo = HasThemeFile(series, MediaType.Video);
+        var audioOff = configuration.AudioSettings.FetchType == FetchType.None;
+        var videoOff = configuration.VideoSettings.FetchType == FetchType.None;
+        if (hasAudio || (audioOff && (hasVideo || videoOff)))
         {
             removed |= CleanDirectory(season, MediaType.Audio, []);
         }
 
-        if (configuration.VideoSettings.FetchType == FetchType.None || HasThemeFile(series, MediaType.Video))
+        if (hasVideo || (videoOff && (hasAudio || audioOff)))
         {
             removed |= CleanDirectory(season, MediaType.Video, []);
         }
