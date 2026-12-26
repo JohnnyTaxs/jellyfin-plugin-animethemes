@@ -1,7 +1,11 @@
 # jellyfin-plugin-animethemes
 
-Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner's Jellyfin (phoenix). GitHub
+Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner's Jellyfin. GitHub
 `JohnnyTaxs/jellyfin-plugin-animethemes` (the local remote is named `main`, not `origin`: `git remote`), branch `main`.
+
+This repository is public. Private facts (the owner's server, library, logs) are in the owner's workstation repository,
+`~/workstation/agents/on-demand/jellyfin-anime-plugins.md`: read it first, and never copy an address, a host, a user name
+or an id from there into this repository, a pull request or a release.
 
 ## Changes and releases
 
@@ -14,8 +18,12 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
 - Before tagging, the version must be the same in `build.yaml` (`version: "X.Y.Z.0"`, plus its `changelog`) and
   `Directory.Build.props`, with a `CHANGELOG.md` section. The CI artifact (`gh run download <run> -n build-artifact`)
   holds `animethemes_X.Y.Z.0.zip` with `meta.json`: check its version there.
-- Jellyfin installs it from the manifest (`https://raw.githubusercontent.com/JohnnyTaxs/jellyfin-plugin-animethemes/main/manifest.json`);
-  updating the plugin on phoenix is the owner's step (or with their ok).
+- Jellyfin installs it from the manifest (`https://raw.githubusercontent.com/JohnnyTaxs/jellyfin-plugin-animethemes/main/manifest.json`).
+  Jellyfin updates plugins by itself (by default at startup and every 24 hours): the ok for the tag is the ok for
+  the owner's server and everybody else's.
+- `publish.yaml` refuses a tag that is not on `main`, failing tests, or a DLL whose version differs from `build.yaml`.
+  Actions are pinned by commit; Dependabot (`.github/dependabot.yml`) proposes updates, but not Jellyfin's packages:
+  their version is the oldest server supported (`targetAbi`).
 
 ## Building and testing on the MacBook Air
 
@@ -54,20 +62,14 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   2026-12-05: 391/398 AniList); `FindByExternalId(Sites.ANILIST, ...)`, `SeasonThemePlanner` skips season 1 (the
   series' own anime). Jellyfin 12.4 plays a season's own `theme-music`/`backdrops` on the season and its episodes
   (`/Items/{id}/ThemeSongs?inheritFromParent=false`, verified on Laid-Back Camp S2), the series' elsewhere.
-- The owner's Jellyfin: `https://jellyfin.tassoni.net`; an API key only through the secret card (`JELLYFIN_API_KEY`).
-  The media are NFS from TrueNAS (`/mnt/vault/media/anime` → phoenix `/mnt/media/anime` → container `/media/anime`);
-  user `ronny` on phoenix has no Docker access and is not in the group `media` (2026-12-05): it reads and writes only
-  folders and files it owns, not the `deploy:media` ones Jellyfin writes (`theme-music` of new themes): check those in
-  the logs.
 - Overlap filter (8.4.0): with "Ignore themes that overlap with episode" an anime whose videos are all `TRANS` got
   no theme (The Iceblade Sorcerer Shall Rule the World); option `TransitionsAsFallback` lets such an item take them.
   The log says why an item got nothing: "none of the N themes on AnimeThemes matches the filters". The site's anime
   page (`https://animethemes.moe/anime/<slug>`) shows each video's labels (`TRANS`, `OVER`, `NSFW`) when the API
   cannot be read from the laptop.
-- Another theme plugin on the owner's Jellyfin, JellyTheme (`PeterSlijkhuis/JellyTheme`), writes `theme.mp3`/`theme.m4a`
-  into the item folder and skips any item that has a `theme-music` folder or a `theme.*` file. With "Enforce
-  conformity" this plugin deletes `theme.mp3` (not `.m4a`) when it writes `theme-music`. Before deleting a JellyTheme
-  file, check the item has a `theme-music` folder: on 2026-12-05 one was deleted from a series that had none.
+- Another theme plugin, JellyTheme (`PeterSlijkhuis/JellyTheme`), writes `theme.mp3`/`theme.m4a` into the item folder and
+  skips any item that has a `theme-music` folder (even an empty one) or a `theme.*` file. Since 8.5.0 this plugin never
+  touches `theme.mp3`.
 - Media: `https://v.animethemes.moe/<basename>.webm`, `https://a.animethemes.moe/<basename>.ogg`; a `HEAD` answers 403,
   a `GET` works.
 - Upstream news: `AnimeThemes/animethemes-api-docs` (commits), `AnimeThemes/animethemes-server-rust`.
@@ -78,11 +80,17 @@ Fork of EusthEnoptEron's AnimeThemes plugin for Jellyfin, installed on the owner
   anime-lists API off (owner's privacy choice), 1.2.0.2+ maps seasons from Fribb (TVDB id + TVDB season). Wrong
   season ids there mean wrong themes per season here; a check of all seasons against AniList air dates found 33 wrong
   on 2026-12-05, all fixed.
-- Theme folders and files take the item folder's permissions (8.3.1): the share is `drwxrws---` group `media`, and
-  Jellyfin writes with umask 022.
+- Theme folders and files take the item folder's permissions (8.3.1): a shared library may be
+  `rwxrws---` for a group, and Jellyfin's container writes with umask 022.
 
-## Logs on phoenix
+## Writing and deleting files
 
-Grafana MCP, Loki datasource `be4uului6olc0f`: `{host="phoenix.int.tassoni.net",container="jellyfin"} |= "AnimeThemes"`.
-The scheduled task runs every 12 hours (about 11:06 and 23:07 UTC). Since 8.1.0 an unavailable API is one warning per
-run, "AnimeThemes lookup stopped: ...".
+- The temp folder and the media are usually on different file systems, where `File.Move` is a copy onto the final name:
+  copy next to the target under a temporary name (`.animethemes-*.tmp`), then rename (8.5.0).
+- Under "Enforce conformity" delete only on certainty: every lookup of the item and every download of that media
+  type succeeded, each anime had themes, and the name is the plugin's own. A media type switched off goes only when the
+  other one is off too or really has files.
+- Publish with `File.Move(..., overwrite: true)` right after an existence check: it is a rename. `overwrite: false`
+  falls back to a copy onto the final name when the rename fails.
+- The scheduled task runs 12 hours after its last run ended, so its hours drift. An unavailable API is one warning per
+  run, "AnimeThemes lookup stopped: ..."; a failed lookup of later seasons is one per chunk of 50 items.

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -37,12 +36,21 @@ public class AnimeThemesDownloader : IDisposable
     /// </summary>
     internal const string DownloadClientName = "AnimeThemesDownload";
 
-    private const string ThemeMusicFileName = "theme.mp3";
     private const string ThemeMusicDirectory = "theme-music";
     private const string ThemeVideoDirectory = "backdrops";
 
-    // Matches the naming scheme of files written by this plugin: "<name>__<volume>.<ext>".
-    private static readonly Regex _managedFileRegex = new(@"__\d+\.(mp3|webm)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    // A theme being copied into its folder: hidden, and with an extension Jellyfin does not read.
+    private const string StagedFilePrefix = ".animethemes-";
+    private const string StagedFileExtension = ".tmp";
+
+    // Time limit of one theme, from the request to the converted file. The HTTP client's own timeout ends when the
+    // response headers arrive, so a CDN that stops sending the body would block the task for ever.
+    private static readonly TimeSpan _defaultDownloadTimeout = TimeSpan.FromMinutes(30);
+
+    private static readonly TimeSpan _registrationTimeout = TimeSpan.FromMinutes(2);
+
+    // Matches the naming scheme of files written by this plugin: "<name>__<volume>.<ext>", the volume from 0 to 100.
+    private static readonly Regex _managedFileRegex = new(@"__([0-9]|[1-9][0-9]|100)\.(mp3|webm)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private readonly HttpClient _client;
     private readonly AnimeThemesApi _api;
@@ -50,6 +58,7 @@ public class AnimeThemesDownloader : IDisposable
     private readonly IMediaEncoder _mediaEncoder;
     private readonly Func<Guid, BaseItem?> _loadItem;
     private readonly Func<BaseItem, CancellationToken, Task> _refreshThemes;
+    private readonly TimeSpan _downloadTimeout;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeThemesDownloader"/> class.
@@ -84,7 +93,8 @@ public class AnimeThemesDownloader : IDisposable
     /// <param name="logger">Logger.</param>
     /// <param name="loadItem">Loads the current state of an item from the library.</param>
     /// <param name="refreshThemes">Makes Jellyfin re-read an item's theme files and save the item.</param>
-    internal AnimeThemesDownloader(IMediaEncoder mediaEncoder, IHttpClientFactory clientFactory, ILogger<AnimeThemesDownloader> logger, Func<Guid, BaseItem?> loadItem, Func<BaseItem, CancellationToken, Task> refreshThemes)
+    /// <param name="downloadTimeout">Time limit of one theme; 30 minutes when <c>null</c>.</param>
+    internal AnimeThemesDownloader(IMediaEncoder mediaEncoder, IHttpClientFactory clientFactory, ILogger<AnimeThemesDownloader> logger, Func<Guid, BaseItem?> loadItem, Func<BaseItem, CancellationToken, Task> refreshThemes, TimeSpan? downloadTimeout = null)
     {
         _mediaEncoder = mediaEncoder;
         _logger = logger;
@@ -92,6 +102,7 @@ public class AnimeThemesDownloader : IDisposable
         _api = new AnimeThemesApi(clientFactory, logger);
         _loadItem = loadItem;
         _refreshThemes = refreshThemes;
+        _downloadTimeout = downloadTimeout ?? _defaultDownloadTimeout;
     }
 
     /// <summary>
@@ -122,6 +133,13 @@ public class AnimeThemesDownloader : IDisposable
         => configuration.ForceSync || !IsSatisfied(item, configuration);
 
     /// <summary>
+    /// Checks if Jellyfin knows any theme song or theme video of an item, whoever made it.
+    /// </summary>
+    /// <param name="item">The item, such as a series.</param>
+    /// <returns>Whether the item has a theme.</returns>
+    public bool HasThemes(BaseItem item) => item.GetThemeSongs().Count > 0 || item.GetThemeVideos().Count > 0;
+
+    /// <summary>
     /// Removes the theme files this plugin wrote into an item's folder, and nothing else.
     /// </summary>
     /// <param name="item">The item, such as a season.</param>
@@ -129,13 +147,62 @@ public class AnimeThemesDownloader : IDisposable
     /// <returns>Whether a file was removed.</returns>
     public async ValueTask<bool> RemoveManagedThemes(BaseItem item, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var removed = CleanDirectory(item, MediaType.Audio, []) | CleanDirectory(item, MediaType.Video, []);
         if (removed)
         {
-            await RegisterThemesAsync(item, cancellationToken).ConfigureAwait(false);
+            await RegisterThemesAsync(item).ConfigureAwait(false);
         }
 
         return removed;
+    }
+
+    /// <summary>
+    /// Removes a season's managed themes that the series' own replace: per media type, only when the series has a theme
+    /// file of that type to play instead; a type switched off goes when the other one is there, or off too.
+    /// </summary>
+    /// <param name="season">The season, whose anime is the series' own.</param>
+    /// <param name="series">Its series, already processed in this run.</param>
+    /// <param name="configuration">Plugin configuration.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Whether a file was removed.</returns>
+    public async ValueTask<bool> RemoveThemesReplacedBySeries(BaseItem season, BaseItem series, PluginConfiguration configuration, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var removed = false;
+        var hasAudio = HasThemeFile(series, MediaType.Audio);
+        var hasVideo = HasThemeFile(series, MediaType.Video);
+        var audioOff = configuration.AudioSettings.FetchType == FetchType.None;
+        var videoOff = configuration.VideoSettings.FetchType == FetchType.None;
+        if (hasAudio || (audioOff && (hasVideo || videoOff)))
+        {
+            removed |= CleanDirectory(season, MediaType.Audio, []);
+        }
+
+        if (hasVideo || (videoOff && (hasAudio || audioOff)))
+        {
+            removed |= CleanDirectory(season, MediaType.Video, []);
+        }
+
+        if (removed)
+        {
+            await RegisterThemesAsync(season).ConfigureAwait(false);
+        }
+
+        return removed;
+    }
+
+    private static bool HasThemeFile(BaseItem item, MediaType type)
+    {
+        var directory = new DirectoryInfo(Path.Combine(item.ContainingFolderPath, type == MediaType.Audio ? ThemeMusicDirectory : ThemeVideoDirectory));
+        try
+        {
+            return directory.Exists && directory.EnumerateFiles(type == MediaType.Audio ? "*.mp3" : "*.webm").Any(f => f.Length > 0);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -187,9 +254,10 @@ public class AnimeThemesDownloader : IDisposable
 
         var animeByAniDb = await _api.FindByAniDbId(itemsByAniDb.Keys.Where(it => it != -1), cancellationToken).ConfigureAwait(false);
 
+        var incomplete = new HashSet<int>();
         var related = configuration.RelatedAnime == RelatedAnimeMode.None
             ? []
-            : await FindRelatedAnime(animeByAniDb, itemsByAniDb, configuration.RelatedAnime, libraryAniDbIds ?? itemsByAniDb.Keys.ToHashSet(), cancellationToken).ConfigureAwait(false);
+            : await FindRelatedAnime(animeByAniDb, itemsByAniDb, configuration.RelatedAnime, libraryAniDbIds ?? itemsByAniDb.Keys.ToHashSet(), incomplete, cancellationToken).ConfigureAwait(false);
 
         foreach (var entry in animeByAniDb)
         {
@@ -204,17 +272,27 @@ public class AnimeThemesDownloader : IDisposable
             foreach (var item in itemsByAniDb[entry.Key])
             {
                 // Later seasons belong to a series; a movie keeps only its own anime.
-                var anime = extra.Length > 0 && item.GetBaseItemKind() == BaseItemKind.Series ? [.. entry.Value, .. extra] : entry.Value;
-                yield return new ItemWithAnime(item, new ReadOnlyCollection<Anime>(anime));
+                var isSeries = item.GetBaseItemKind() == BaseItemKind.Series;
+                var anime = extra.Length > 0 && isSeries ? [.. entry.Value, .. extra] : entry.Value;
+                yield return new ItemWithAnime(item, new ReadOnlyCollection<Anime>(anime), IsComplete: !(isSeries && incomplete.Contains(entry.Key)));
             }
         }
     }
 
+    /// <summary>
+    /// Finds the later seasons of the series among the anime found.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="incomplete"/> collects the series whose later seasons were not all answered, by an error or by an
+    /// answer with something missing: that says nothing about those seasons, so their files must stay.
+    /// </remarks>
+    /// <returns>The related anime by the series' AniDB ID.</returns>
     private async Task<Dictionary<int, Anime[]>> FindRelatedAnime(
         Dictionary<int, Anime[]> animeByAniDb,
         Dictionary<int, List<BaseItem>> itemsByAniDb,
         RelatedAnimeMode mode,
         IReadOnlySet<int> libraryAniDbIds,
+        HashSet<int> incomplete,
         CancellationToken cancellationToken)
     {
         var mains = animeByAniDb
@@ -233,6 +311,11 @@ public class AnimeThemesDownloader : IDisposable
             var picks = new Dictionary<int, SeriesMember[]>();
             foreach (var (aniDbId, anime) in mains)
             {
+                if (anime.SelectMany(a => a.SeriesSlugs ?? []).Any(slug => members.GetValueOrDefault(slug) is not { Length: > 0 }))
+                {
+                    incomplete.Add(aniDbId);
+                }
+
                 var ownIds = anime.Select(a => a.Id).ToHashSet();
                 picks[aniDbId] = anime
                     .SelectMany(a => RelatedAnimeSelector.Select(
@@ -260,6 +343,11 @@ public class AnimeThemesDownloader : IDisposable
                 var anime = selected
                     .SelectMany(m => (siblings.GetValueOrDefault(m.AniDbId!.Value) ?? []).Where(a => a.Id == m.Id))
                     .ToArray();
+                if (anime.Length < selected.Length)
+                {
+                    incomplete.Add(aniDbId);
+                }
+
                 if (anime.Length > 0)
                 {
                     result[aniDbId] = anime;
@@ -271,8 +359,9 @@ public class AnimeThemesDownloader : IDisposable
         }
         catch (AnimeThemesApiException e)
         {
-            // The items still get the themes of their own anime.
-            _logger.LogWarning("Related seasons skipped for {Count} items: {Reason}", mains.Count, e.Message);
+            // The items still get the themes of their own anime, and keep the files they have.
+            _logger.LogWarning("Related seasons skipped for {Count} items, their existing themes stay: {Reason}", mains.Count, e.Message);
+            incomplete.UnionWith(mains.Where(m => m.Value.Any(a => a.SeriesSlugs is { Count: > 0 })).Select(m => m.Key));
             return [];
         }
     }
@@ -284,29 +373,73 @@ public class AnimeThemesDownloader : IDisposable
     /// <param name="anime">The anime objects belonging to the item.</param>
     /// <param name="configuration">Configuration of the plugin.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task that runts until item is done processing.</returns>
-    public async ValueTask HandleAsync(BaseItem item, IReadOnlyCollection<Anime> anime, PluginConfiguration configuration, CancellationToken cancellationToken)
+    /// <param name="isComplete">Whether every lookup for the item succeeded; when not, no existing theme is removed.</param>
+    /// <returns>Task that runs until item is done processing.</returns>
+    public async ValueTask HandleAsync(BaseItem item, IReadOnlyCollection<Anime> anime, PluginConfiguration configuration, CancellationToken cancellationToken, bool isComplete = true)
     {
         _logger.LogInformation("[{Id}] Attempting to filter theme songs for: {Name} (AniDB={AniId})", item.Id, item.Name, anime.Select(it => it.AniDbId).FirstOrDefault());
 
         bool isMovie = item.GetBaseItemKind() == BaseItemKind.Movie;
         var collectionTypeConfig = isMovie ? configuration.MovieSettings : new CollectionTypeConfiguration { AudioSettings = configuration.AudioSettings, VideoSettings = configuration.VideoSettings };
 
-        // Process videos
-        bool videoChanged = await ProcessMediaType(MediaType.Video, anime, item, configuration.ForceSync, collectionTypeConfig, cancellationToken).ConfigureAwait(false);
-
-        // Process audios
-        bool audioChanged = await ProcessMediaType(MediaType.Audio, anime, item, configuration.ForceSync, collectionTypeConfig, cancellationToken).ConfigureAwait(false);
-
-        if (videoChanged || audioChanged)
+        var changed = new StrongBox<bool>();
+        try
         {
-            _logger.LogInformation("[{Id}] Saving metadata", item.Id);
-            await RegisterThemesAsync(item, cancellationToken).ConfigureAwait(false);
+            var videos = await ProcessMediaType(MediaType.Video, anime, item, configuration.ForceSync, collectionTypeConfig, changed, cancellationToken).ConfigureAwait(false);
+            var audios = await ProcessMediaType(MediaType.Audio, anime, item, configuration.ForceSync, collectionTypeConfig, changed, cancellationToken).ConfigureAwait(false);
+
+            // Clean up only after all the downloads: a failed one must never leave an item without the themes it had
+            // (an old version whose replacement failed, or videos when only audio is wanted now and its download fails).
+            if (configuration.ForceSync)
+            {
+                changed.Value |= CleanUp(MediaType.Video, videos, CanDrop(audios, collectionTypeConfig.AudioSettings), collectionTypeConfig.VideoSettings, anime, item, isComplete);
+                changed.Value |= CleanUp(MediaType.Audio, audios, CanDrop(videos, collectionTypeConfig.VideoSettings), collectionTypeConfig.AudioSettings, anime, item, isComplete);
+            }
         }
-        else
+        finally
+        {
+            // Also after a cancellation: the next run finds the files in place and would not register them.
+            if (changed.Value)
+            {
+                _logger.LogInformation("[{Id}] Saving metadata", item.Id);
+                await RegisterThemesAsync(item).ConfigureAwait(false);
+            }
+        }
+
+        if (!changed.Value)
         {
             _logger.LogInformation("[{Id}] Finished without changes", item.Id);
         }
+    }
+
+    // A media type switched off is removed when the other one is off too, or is really there to take its place.
+    private static bool CanDrop(string[]? otherType, MediaTypeConfiguration otherSettings)
+        => otherSettings.FetchType == FetchType.None || otherType is { Length: > 0 };
+
+    /// <summary>
+    /// Removes the obsolete files of one media type, when nothing about them is in doubt.
+    /// </summary>
+    private bool CleanUp(MediaType type, string[]? wanted, bool canDrop, MediaTypeConfiguration settings, IReadOnlyCollection<Anime> anime, BaseItem item, bool isComplete)
+    {
+        if (settings.FetchType == FetchType.None)
+        {
+            return canDrop && CleanDirectory(item, type, []);
+        }
+
+        if (wanted is null)
+        {
+            _logger.LogWarning("[{Id}] {Type}: a download failed, keeping the existing theme files until every download succeeds", item.Id, type);
+            return false;
+        }
+
+        // An anime without any theme is more likely a gap in the answer than all its themes withdrawn.
+        if (!isComplete || anime.Any(a => a.Themes is not { Count: > 0 }))
+        {
+            _logger.LogInformation("[{Id}] {Type}: the answer may be incomplete, keeping the existing theme files", item.Id, type);
+            return false;
+        }
+
+        return CleanDirectory(item, type, wanted);
     }
 
     /// <summary>
@@ -318,8 +451,10 @@ public class AnimeThemesDownloader : IDisposable
     /// had removed HTML from 22 overviews at 14:01, this task saved the old copies at 14:11). So the item is reloaded right
     /// before, and only its extras are re-read: no metadata provider and no image refresh runs.
     /// </remarks>
-    private async Task RegisterThemesAsync(BaseItem item, CancellationToken cancellationToken)
+    private async Task RegisterThemesAsync(BaseItem item)
     {
+        // Not the run's token: the files have changed already, and the next run would find nothing left to register.
+        using var limit = new CancellationTokenSource(_registrationTimeout);
         try
         {
             var current = _loadItem(item.Id);
@@ -329,30 +464,35 @@ public class AnimeThemesDownloader : IDisposable
                 return;
             }
 
-            await _refreshThemes(current, cancellationToken).ConfigureAwait(false);
+            await _refreshThemes(current, limit.Token).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             // The files are in place; Jellyfin picks them up at its next scan.
             _logger.LogWarning("[{Id}] Metadata refresh failed: {Message}", item.Id, e.Message);
         }
     }
 
-    private async ValueTask<bool> ProcessMediaType(MediaType type, IReadOnlyCollection<Anime> anime, BaseItem item, bool forceSync, CollectionTypeConfiguration configuration, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Downloads the themes of one media type; nothing is removed here.
+    /// </summary>
+    /// <returns>The names of the files the configuration asks for, or <c>null</c> when a download failed.</returns>
+    private async ValueTask<string[]?> ProcessMediaType(MediaType type, IReadOnlyCollection<Anime> anime, BaseItem item, bool forceSync, CollectionTypeConfiguration configuration, StrongBox<bool> changed, CancellationToken cancellationToken)
     {
         var settings = type == MediaType.Audio ? configuration.AudioSettings : configuration.VideoSettings;
         if (settings.FetchType == FetchType.None && !forceSync)
         {
-            return false;
+            return [];
         }
 
         var available = anime.Sum(a => (a.Themes ?? []).Count);
         // The item's own anime come first, the related ones (later seasons) after: with "Single theme" a later
         // season only fills in when the item's own anime has no theme that passes the filters. OrderBy is stable,
         // so equally rated themes keep AnimeThemes' order (OP1 before ED1).
+        // GetBestThemes leaves out what has no audio before anything is picked: such a video must not hide another one.
         var ownAniDbId = GetAniDbId(item);
         List<FlattenedTheme> Rated(bool allowTransitions) => anime
-            .SelectMany(it => GetBestThemes(it, settings, allowTransitions).Select(theme => (Own: it.AniDbId == ownAniDbId, Theme: theme)))
+            .SelectMany(it => GetBestThemes(type, it, settings, allowTransitions).Select(theme => (Own: ownAniDbId is { } id && it.HasAniDbId(id), Theme: theme)))
             .OrderBy(it => it.Own ? 0 : 1)
             .ThenBy(it => Rate(it.Theme))
             .Select(it => it.Theme)
@@ -397,37 +537,16 @@ public class AnimeThemesDownloader : IDisposable
             }
         }
 
-        bool changesMade = false;
         bool downloadFailed = false;
         foreach (var (url, relativePath) in links)
         {
             // Download if needed
             var result = await Download(type, url, item, relativePath, ClampVolume(settings.Volume), cancellationToken).ConfigureAwait(false);
-            changesMade |= result == DownloadResult.Downloaded;
+            changed.Value |= result == DownloadResult.Downloaded;
             downloadFailed |= result == DownloadResult.Failed;
         }
 
-        // Clean up only after the downloads, and only when all of them succeeded: a failed download must never
-        // leave an item without the themes it had (for example an old version whose replacement failed).
-        if (forceSync)
-        {
-            if (downloadFailed)
-            {
-                _logger.LogWarning("[{Id}] {Type}: a download failed, keeping the existing theme files until the next run", item.Id, type);
-            }
-            else
-            {
-                if (type == MediaType.Audio && links.Length > 0)
-                {
-                    // We don't need this file because we're using the directory variant.
-                    changesMade |= RemoveFile(item, ThemeMusicFileName);
-                }
-
-                changesMade |= CleanDirectory(item, type, links.Select(it => Path.GetFileName(it.Filepath)));
-            }
-        }
-
-        return changesMade;
+        return downloadFailed ? null : links.Select(it => Path.GetFileName(it.Filepath)).ToArray();
     }
 
     private IEnumerable<FlattenedTheme> PickThemes(FetchType fetchType, IEnumerable<FlattenedTheme> themes)
@@ -481,12 +600,6 @@ public class AnimeThemesDownloader : IDisposable
         }
     }
 
-    private bool RemoveFile(BaseItem series, string filename)
-    {
-        var path = Path.Combine(series.ContainingFolderPath, filename);
-        return File.Exists(path) && TryDeleteFile(series, path);
-    }
-
     private bool CleanDirectory(BaseItem series, MediaType mediaType, IEnumerable<string> allowedNames)
     {
         var directory = mediaType == MediaType.Audio ? ThemeMusicDirectory : ThemeVideoDirectory;
@@ -501,6 +614,13 @@ public class AnimeThemesDownloader : IDisposable
                 return false;
             }
 
+            if (IsLink(path))
+            {
+                _logger.LogInformation("[{Id}] {Path} is a link: nothing is removed there", series.Id, path);
+                return false;
+            }
+
+            RemoveStagedFiles(series, path);
             files = Directory.GetFiles(path, searchPattern);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -509,7 +629,7 @@ public class AnimeThemesDownloader : IDisposable
             return false;
         }
 
-        var allowedNamesSet = allowedNames.ToHashSet();
+        var allowedNamesSet = allowedNames.ToHashSet(StringComparer.OrdinalIgnoreCase); // Some file systems ignore the case.
         var removed = false;
 
         foreach (var filepath in files)
@@ -529,7 +649,52 @@ public class AnimeThemesDownloader : IDisposable
             }
         }
 
+        if (removed)
+        {
+            RemoveIfEmpty(path);
+        }
+
         return removed;
+    }
+
+    /// <summary>
+    /// Removes the unfinished copies left by a run that was killed; a day old, so never one still being written.
+    /// </summary>
+    private void RemoveStagedFiles(BaseItem series, string directory)
+    {
+        foreach (var path in Directory.GetFiles(directory, StagedFilePrefix + "*" + StagedFileExtension))
+        {
+            if (File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddDays(-1))
+            {
+                TryDeleteFile(series, path);
+            }
+        }
+    }
+
+    // An empty theme folder is not harmless: other theme plugins skip an item that has one.
+    private void RemoveIfEmpty(string directory)
+    {
+        try
+        {
+            if (!IsLink(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+            {
+                Directory.Delete(directory);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug("Cannot remove the empty folder {Path}: {Message}", directory, e.Message);
+        }
+    }
+
+    private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
+
+    private static void ThrowIfLink(string directory)
+    {
+        if (IsLink(directory))
+        {
+            throw new IOException($"{directory} is a link");
+        }
     }
 
     private bool TryDeleteFile(BaseItem series, string path)
@@ -551,6 +716,21 @@ public class AnimeThemesDownloader : IDisposable
     private async ValueTask<DownloadResult> Download(MediaType type, string url, BaseItem item, string relativePath, double volume = 1.0, CancellationToken cancellationToken = default)
     {
         var path = Path.Combine(item.ContainingFolderPath, relativePath);
+        var directory = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(item.ContainingFolderPath))
+        {
+            // Renamed or removed since the run started, or its share is gone: never create it again.
+            _logger.LogWarning("[{Id}] {Folder} does not exist, skipping its themes", item.Id, item.ContainingFolderPath);
+            return DownloadResult.Failed;
+        }
+
+        if (IsLink(directory))
+        {
+            // What is behind the link may belong to something else.
+            _logger.LogWarning("[{Id}] {Path} is a link, themes are not written there", item.Id, directory);
+            return DownloadResult.Failed;
+        }
+
         if (File.Exists(path))
         {
             // Nothing to download; files and folders written by older versions get the folder's permissions.
@@ -558,26 +738,28 @@ public class AnimeThemesDownloader : IDisposable
             return DownloadResult.Exists;
         }
 
-        // Convert into a temporary file first, so a failed or cancelled conversion never leaves a partial file behind
-        // that would be mistaken for a valid theme on the next run.
+        // A file with the final name counts as a valid theme on the next run, so it only gets that name once complete:
+        // converted in the temp folder, copied next to its target (often another file system, where a move is a copy
+        // that can stop half way), then renamed.
         var tempFile = Path.GetTempFileName();
         var tempOutput = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + Path.GetExtension(path));
+        var staged = Path.Combine(directory, StagedFilePrefix + Guid.NewGuid().ToString("N") + StagedFileExtension);
+        var createdDirectory = false;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_downloadTimeout);
         try
         {
-            // Make sure directory exists
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
             _logger.LogInformation("[{Id}] Downloading {Url} to {Path}", item.Id, url, path);
-            using (var response = await _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
+            using (var response = await _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
-                var downloadStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                var downloadStream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
                 await using (downloadStream.ConfigureAwait(false))
                 {
                     var fileStream = new FileStream(tempFile, FileMode.Create, FileAccess.Write);
                     await using (fileStream.ConfigureAwait(false))
                     {
-                        await downloadStream.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
+                        await downloadStream.CopyToAsync(fileStream, deadline.Token).ConfigureAwait(false);
                     }
                 }
             }
@@ -625,8 +807,8 @@ public class AnimeThemesDownloader : IDisposable
             process.Start();
             try
             {
-                var error = await process.StandardError.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                var error = await process.StandardError.ReadToEndAsync(deadline.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
 
                 if (process.ExitCode != 0)
                 {
@@ -643,13 +825,42 @@ public class AnimeThemesDownloader : IDisposable
                 }
             }
 
-            File.Move(tempOutput, path, overwrite: true);
+            // Only the theme folder itself: when the item's folder disappeared meanwhile this fails instead of creating it.
+            if (!Directory.Exists(item.ContainingFolderPath))
+            {
+                throw new DirectoryNotFoundException($"{item.ContainingFolderPath} no longer exists");
+            }
+
+            // The download may have taken long: look again before anything is written there.
+            createdDirectory = !Directory.Exists(directory);
+            Directory.CreateDirectory(directory);
+            ThrowIfLink(directory);
+            await CopyToDiskAsync(tempOutput, staged, deadline.Token).ConfigureAwait(false);
+
+            // And again before the file gets its name, never to replace one.
+            deadline.Token.ThrowIfCancellationRequested();
+            ThrowIfLink(directory);
+
+            if (File.Exists(path))
+            {
+                _logger.LogInformation("[{Id}] {Path} was created meanwhile, keeping it", item.Id, path);
+                return DownloadResult.Exists;
+            }
+
+            // With "overwrite: true" this is only ever a rename inside one folder, which cannot leave half a file. Without
+            // it, .NET falls back to a hard link and then to a copy onto the final name when the rename fails.
+            File.Move(staged, path, overwrite: true);
             AlignPermissions(item.ContainingFolderPath, path);
             _logger.LogInformation("[{Id}] Successfully downloaded theme: {Path}", item.Id, path);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("[{Id}] Download of {Url} gave up after {Timeout}", item.Id, url, _downloadTimeout);
+            return DownloadResult.Failed;
         }
         catch (HttpRequestException e)
         {
@@ -664,11 +875,35 @@ public class AnimeThemesDownloader : IDisposable
         }
         finally
         {
-            File.Delete(tempFile);
-            File.Delete(tempOutput);
+            TryDeleteFile(item, tempFile);
+            TryDeleteFile(item, tempOutput);
+            if (Directory.Exists(directory))
+            {
+                TryDeleteFile(item, staged);
+                if (createdDirectory)
+                {
+                    RemoveIfEmpty(directory);
+                }
+            }
         }
 
         return DownloadResult.Downloaded;
+    }
+
+    // Flushed to the disk before the caller renames it, so that a delayed write error (NFS, full disk) shows up here.
+    private static async Task CopyToDiskAsync(string source, string target, CancellationToken cancellationToken)
+    {
+        var input = new FileStream(source, FileMode.Open, FileAccess.Read);
+        await using (input.ConfigureAwait(false))
+        {
+            var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write);
+            await using (output.ConfigureAwait(false))
+            {
+                await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                RandomAccess.FlushToDisk(output.SafeFileHandle);
+            }
+        }
     }
 
     /// <summary>
@@ -677,7 +912,8 @@ public class AnimeThemesDownloader : IDisposable
     /// <remarks>
     /// Jellyfin's container runs with umask 022, so a new theme-music or backdrops folder would be rwxr-xr-x even in a
     /// library whose folders are rwxrws--- for a shared group (the owner's NAS share): the group could not change or
-    /// delete the themes. Only what this process owns can be changed; anything else is left alone. Not on Windows.
+    /// delete the themes. Only what this process owns can be changed; anything else is left alone. Links are left alone
+    /// too: the mode would change on their target. Not on Windows.
     /// </remarks>
     /// <param name="itemFolder">The series', season's or movie's folder.</param>
     /// <param name="file">A theme file inside one of the item's theme folders.</param>
@@ -717,7 +953,7 @@ public class AnimeThemesDownloader : IDisposable
 
         try
         {
-            if (File.GetUnixFileMode(path) != mode)
+            if (!IsLink(path) && File.GetUnixFileMode(path) != mode)
             {
                 File.SetUnixFileMode(path, mode);
             }
@@ -731,8 +967,11 @@ public class AnimeThemesDownloader : IDisposable
 
     private bool IsSatisfied(BaseItem item, PluginConfiguration configuration)
     {
-        var audioSatisfied = item.GetThemeSongs().Count > 0 || configuration.AudioSettings.FetchType == FetchType.None;
-        var videoSatisfied = item.GetThemeVideos().Count > 0 || configuration.VideoSettings.FetchType == FetchType.None;
+        var isMovie = item.GetBaseItemKind() == BaseItemKind.Movie;
+        var audio = isMovie ? configuration.MovieSettings.AudioSettings : configuration.AudioSettings;
+        var video = isMovie ? configuration.MovieSettings.VideoSettings : configuration.VideoSettings;
+        var audioSatisfied = audio.FetchType == FetchType.None || item.GetThemeSongs().Count > 0;
+        var videoSatisfied = video.FetchType == FetchType.None || item.GetThemeVideos().Count > 0;
 
         return audioSatisfied && videoSatisfied;
     }
@@ -761,13 +1000,15 @@ public class AnimeThemesDownloader : IDisposable
     /// <summary>
     /// Gets themes roughly sorted by relevance and filtered as needed.
     /// </summary>
+    /// <param name="type">The media type wanted; for audio, videos without an audio file are left out.</param>
     /// <param name="anime">The anime in question.</param>
     /// <param name="settings">The configuration that sets the rules.</param>
     /// <param name="allowTransitions">Whether versions that fade into the episode pass "Ignore overlapping".</param>
     /// <returns>A filtered and sorted and flattened enumerable of themes.</returns>
-    private IEnumerable<FlattenedTheme> GetBestThemes(Anime anime, MediaTypeConfiguration settings, bool allowTransitions)
+    private IEnumerable<FlattenedTheme> GetBestThemes(MediaType type, Anime anime, MediaTypeConfiguration settings, bool allowTransitions)
     {
         return (anime.Themes ?? []).SelectMany(theme => theme.Entries.SelectMany(entry => entry.Videos.Select(video => Wrap(theme, entry, video))))
+            .Where(it => type != MediaType.Audio || it.Audio is not null)
             .OrderBy(Rate)
             .Where(it => !settings.IgnoreOverlapping
                 || it.Video.Overlap == OverlapType.None

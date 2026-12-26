@@ -40,7 +40,7 @@
                             Parallelism</label>
                         <input id="DegreeOfParallelism" name="DegreeOfParallelism" type="number" is="emby-input" min="1"
                                max="8" step="1"/>
-                        <div class="fieldDescription">How many files should be downloaded simultaneously.</div>
+                        <div class="fieldDescription">How many series, seasons or movies should be processed simultaneously.</div>
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
@@ -49,7 +49,9 @@
                         </label>
                         <div class="fieldDescription">When this is enabled, every run will check every anime if the
                             downloaded themes still conform to the configuration, and download / delete themes
-                            accordingly.
+                            accordingly. Only files named like this plugin's own (name__volume.mp3 / .webm) are deleted. When
+                            this is disabled, an item with at least one theme of each wanted kind (audio, video) counts as done: downloads that failed are
+                            not tried again.
                         </div>
                     </div>
                     <div class="selectContainer">
@@ -60,14 +62,14 @@
                             <option value="LaterSeasons">Also later TV seasons</option>
                             <option value="LaterSeasonsAndSpecials">Also later seasons, movies, OVAs and specials</option>
                         </select>
-                        <div class="fieldDescription">A series in Jellyfin usually carries the AniDB id of its first season. This adds the themes of the same show's later entries on AnimeThemes (same title, same year or later; spin-offs and crossovers stay out). Series only, not movies. Items that already have themes get them only with "Enforce conformity".</div>
+                        <div class="fieldDescription">A series in Jellyfin usually carries the AniDB id of its first season. This adds the themes of the same show's later entries on AnimeThemes (same title, same year or later; most spin-offs and crossovers stay out, but not those whose title starts like the show's). Series only, not movies. Items that already have themes get them only with "Enforce conformity".</div>
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
                             <input id="SeasonThemes" name="SeasonThemes" type="checkbox" is="emby-checkbox"/>
                             <span>Themes per season</span>
                         </label>
-                        <div class="fieldDescription checkboxFieldDescription">Each season gets its own themes in its folder (Season 02/theme-music, Season 02/backdrops), found by the season's AniList id; Jellyfin plays them on the season and its episodes, and the series' themes elsewhere. Season 1 keeps the series' themes. With "Enforce conformity", turning this off removes the season themes again.</div>
+                        <div class="fieldDescription checkboxFieldDescription">Each season gets its own themes in its folder (Season 02/theme-music, Season 02/backdrops), found by the season's AniList id; Jellyfin plays them on the season and its episodes, and the series' themes elsewhere. Season 1 keeps the series' themes, if it has any. With "Enforce conformity", turning this off removes the season themes again.</div>
                     </div>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="IncludeLibraries">Included Libraries (Regex)</label>
@@ -379,8 +381,8 @@
                                 new RegExp(value);
                             }
                         } catch (err) {
-                            Dashboard.alert('Invalid regular expression in ' + id + ': ' + err.message);
-                            valid = false;
+                            // The server uses .NET's dialect, which knows more than the browser's: (?i), for example.
+                            valid = valid && window.confirm('The browser does not understand the regular expression in ' + id + ' (' + err.message + '). Jellyfin may. Save it anyway?');
                         }
                     });
 

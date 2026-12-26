@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Jellyfin.Plugin.AnimeThemes.Models;
 
 /// <summary>
@@ -8,4 +10,5 @@ namespace Jellyfin.Plugin.AnimeThemes.Models;
 /// <param name="Format">The format (TV, TV_SHORT, MOVIE, OVA, ONA, SPECIAL), if known.</param>
 /// <param name="Year">The premiere year, if known.</param>
 /// <param name="AniDbId">The anime's AniDB ID, if AnimeThemes links one.</param>
-public record SeriesMember(int Id, string Name, string? Format, int? Year, int? AniDbId);
+/// <param name="AllAniDbIds">All its AniDB IDs, when AnimeThemes links several.</param>
+public record SeriesMember(int Id, string Name, string? Format, int? Year, int? AniDbId, IReadOnlyList<int>? AllAniDbIds = null);

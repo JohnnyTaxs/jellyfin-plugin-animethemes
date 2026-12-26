@@ -29,4 +29,11 @@ public record Anime(
     /// Gets the AniDB ID of this anime if available in payload.
     /// </summary>
     public int? AniDbId => Resources?.FirstOrDefault(it => it.Site == Sites.ANIDB)?.ExternalId;
+
+    /// <summary>
+    /// Checks if an AniDB ID belongs to this anime; AnimeThemes may link several.
+    /// </summary>
+    /// <param name="id">The AniDB ID.</param>
+    /// <returns>Whether one of the anime's AniDB resources has this ID.</returns>
+    public bool HasAniDbId(int id) => Resources?.Any(it => it.Site == Sites.ANIDB && it.ExternalId == id) == true;
 }

@@ -22,6 +22,11 @@ public sealed class RelatedAnimeSelectorTests
     [InlineData("Mushoku Tensei: Isekai Ittara Honki Dasu", "mushoku tensei")]
     [InlineData("Kono Subarashii Sekai ni Shukufuku wo!", "kono subarashii sekai ni shukufuku wo")]
     [InlineData("Boku no Hero Academia 2nd Season", "boku no hero academia")]
+    [InlineData("Black Clover (TV)", "black clover")]
+    [InlineData("Ranma 1/2 (2024)", "ranma 1/2")]
+    [InlineData("Ranma ½ (2024)", "ranma 1/2")]
+    [InlineData("Ranma ½ (2024) 2nd Season", "ranma 1/2")]
+    [InlineData("Ranma 1/2 (2024) 3rd Season", "ranma 1/2")]
     [InlineData("Overlord IV", "overlord")]
     [InlineData("IS: Infinite Stratos", "is: infinite stratos")]
     [InlineData("86", "86")]
@@ -47,6 +52,62 @@ public sealed class RelatedAnimeSelectorTests
             new SeriesMember(6, "Shingeki no Kyojin Season 2", "TV", 2017, null));
 
         Assert.Equal(["Shingeki no Kyojin Season 2", "Shingeki no Kyojin: The Final Season"], picked);
+    }
+
+    [Fact]
+    public void YearSuffixMatchesLaterSeasonsButNotOlderOrUnknownEntries()
+    {
+        var ranma = Main(1, "Ranma ½ (2024)", 2024, 2000);
+
+        var picked = Pick(
+            ranma,
+            RelatedAnimeMode.LaterSeasons,
+            [2000],
+            Member(2, "Ranma 1/2", "TV", 1989),
+            Member(3, "Ranma ½ (2024) 2nd Season", "TV", 2025),
+            Member(4, "Ranma 1/2 (2024) 3rd Season", "TV", 2026),
+            new SeriesMember(5, "Ranma ½ (2024) 2nd Season", "TV", null, 1005));
+
+        Assert.Equal(["Ranma ½ (2024) 2nd Season", "Ranma 1/2 (2024) 3rd Season"], picked);
+    }
+
+    [Fact]
+    public void ARemakeWithAnotherYearInItsTitleAndALongerWordStayOut()
+    {
+        var picked = Pick(
+            Main(1, "Ranma ½", 1989, 2000),
+            RelatedAnimeMode.LaterSeasons,
+            [2000],
+            Member(2, "Ranma ½ Nettouhen", "TV", 1989),
+            Member(3, "Ranma ½ (2024)", "TV", 2024),
+            Member(4, "Ranma ½ (2024) 2nd Season", "TV", 2025));
+        Assert.Equal(["Ranma ½ Nettouhen"], picked);
+
+        foreach (var remake in new[] { "Show (TV) (2024)", "Show (2024) (TV)" })
+        {
+            Assert.Empty(Pick(Main(1, "Show", 1990, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, remake, "TV", 2024)));
+        }
+
+        Assert.Empty(Pick(Main(1, "Kanon", 2002, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, "Kanonball", "TV", 2010)));
+    }
+
+    // Known limit of comparing titles, documented in the README: not a wish, a reminder.
+    [Fact]
+    public void ASpinOffWhoseTitleStartsWithTheShowsPasses()
+        => Assert.Single(Pick(Main(1, "Mobile Suit Gundam", 1979, 2000), RelatedAnimeMode.LaterSeasons, [2000], Member(2, "Mobile Suit Gundam Seed", "TV", 2002)));
+
+    [Fact]
+    public void TvSuffixMatchesLaterSeasonNamed2ndSeason()
+    {
+        var blackClover = Main(1, "Black Clover (TV)", 2017, 12665);
+
+        var picked = Pick(
+            blackClover,
+            RelatedAnimeMode.LaterSeasons,
+            [12665],
+            Member(2, "Black Clover 2nd Season", "TV", 2018, aniDbId: 19433));
+
+        Assert.Equal(["Black Clover 2nd Season"], picked);
     }
 
     [Fact]
