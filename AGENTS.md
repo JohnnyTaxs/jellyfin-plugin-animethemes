@@ -90,6 +90,11 @@ or an id from there into this repository, a pull request or a release.
 - Under "Enforce conformity" delete only on certainty: every lookup of the item and every download of that media
   type succeeded, each anime had themes, and the name is the plugin's own. A media type switched off goes only when the
   other one is off too or really has files.
+- The same for a season whose series' themes replace its own: `HandleAsync` returns a `ThemesOutcome` per media type, and
+  a series that failed or did not run has none, so its seasons lose nothing (8.5.1).
+- Only a real file that starts like a media file proves that a theme is there (`IsMediaFile`, `FindExisting`): never a link,
+  an empty or an unreadable file (8.5.1). A new output format has to be added to `IsMediaFile`, or its downloads fail;
+  fake media in the tests start with `ID3`.
 - Publish with `File.Move(..., overwrite: true)` right after an existence check: it is a rename. `overwrite: false`
   falls back to a copy onto the final name when the rename fails.
 - The scheduled task runs 12 hours after its last run ended, so its hours drift. An unavailable API is one warning per

@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.AnimeThemes.Models;
 internal enum DownloadResult
 {
     /// <summary>
-    /// The file was already there.
+    /// The file was already there and looks like a media file.
     /// </summary>
     Exists,
 
@@ -16,7 +16,8 @@ internal enum DownloadResult
     Downloaded,
 
     /// <summary>
-    /// The download or the conversion failed; nothing was written.
+    /// The theme is not there for certain: the download or the conversion failed, or what has its name is a link or no
+    /// media file. Nothing was written.
     /// </summary>
     Failed
 }

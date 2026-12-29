@@ -1,7 +1,7 @@
 ---
 name: "AnimeThemes"
 guid: "086022b5-29fb-4f89-a298-3d595492a5ed"
-version: "8.5.0.0"
+version: "8.5.1.0"
 targetAbi: "12.2.0.0"
 framework: "net10.0"
 overview: "Plugin for Jellyfin that fetches anime themes (OPs and EDs) from animethemes.moe"
@@ -15,8 +15,7 @@ owner: "JohnnyTaxs"
 artifacts:
   - "Jellyfin.Plugin.AnimeThemes.dll"
 changelog: |-
-  - fix: a theme.mp3 this plugin did not write is no longer deleted
-  - fix: a failed lookup of later seasons, or an answer without themes, no longer deletes existing themes
-  - fix: an interrupted copy no longer leaves a broken theme that counts as valid; a stalled download gives up after 30 minutes
-  - fix: themes of a season whose id was corrected to the series' own anime are removed
-  - fix: movies follow the movie settings; later seasons are found for titles with (TV) or a year
+  - fix: a season keeps its themes until every theme wanted for its series has arrived
+  - fix: an old theme of the kind switched off no longer counts as a replacement for the kind that is on
+  - fix: links and empty or broken files no longer count as themes when old ones are deleted
+  - fix: an empty theme file left by an interrupted download is downloaded again
