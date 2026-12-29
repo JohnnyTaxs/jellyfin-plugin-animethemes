@@ -1,5 +1,21 @@
 # Changelog
 
+## 8.5.1 - No theme deleted too early
+
+All of this is about "Enforce conformity"; a run in which everything arrives cleans up as before.
+
+- A season that plays its series' themes loses its own old ones only when the series' run was complete: with one of two
+  downloads failed, a lookup unanswered or an anime without themes in the answer, they went all the same.
+- With audio on and videos off, an old video of the series was enough to delete the season's videos although the audio had
+  not arrived (and the other way round). Now the kind that is on has to be there.
+- A link is never a replacement: with the series' `theme-music` linked to the season's folder, the only file there was
+  deleted. A linked theme folder, or a link under the name of a wanted theme, stays, and nothing is deleted because of it.
+  Nor is anything deleted for the series' themes in a season whose folder is a link; one linked to a series' folder is
+  left out altogether.
+- A theme counts as there only when it starts like a media file. An empty one is downloaded again; any other is left alone,
+  with a warning in the log, and nothing is deleted because of it.
+- A conversion that ends without an error but writes nothing is a failed download, not a theme.
+
 ## 8.5.0 - Safer files
 
 What gets deleted ("Enforce conformity"):

@@ -59,4 +59,15 @@ public sealed class SeasonThemePlannerTests
 
         Assert.Single(SeasonThemePlanner.Plan([s1], anime, own));
     }
+
+    [Fact]
+    public void ASeasonWhoseAnimeCameWithoutThemesIsNotCertainToPlayTheSeriesThemes()
+    {
+        var s1 = Season(1, 100);
+        var own = new Dictionary<Guid, IReadOnlySet<int>> { [_series] = new HashSet<int> { 1 } };
+        var withThemes = AnimeWithId(1) with { Themes = [new AnimeTheme(1, ThemeType.OP, 1, null, "OP1", [])] };
+
+        Assert.Empty(SeasonThemePlanner.PlayingTheSeriesThemes([s1], new Dictionary<int, Anime[]> { [100] = [AnimeWithId(1)] }, own));
+        Assert.Equal([s1.Id], SeasonThemePlanner.PlayingTheSeriesThemes([s1], new Dictionary<int, Anime[]> { [100] = [withThemes] }, own));
+    }
 }

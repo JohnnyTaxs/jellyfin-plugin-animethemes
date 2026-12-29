@@ -23,6 +23,9 @@ namespace Jellyfin.Plugin.AnimeThemes.Tests;
 /// </summary>
 public sealed class FileSafetyTests : IDisposable
 {
+    // The start of an MP3 with a tag: a theme has to look like a media file.
+    private const string Media = "ID3 media";
+
     private readonly string _root = Directory.CreateTempSubdirectory("animethemes-safety-").FullName;
     private readonly List<BaseItem> _registered = [];
     private readonly Dictionary<int, string> _anime = [];
@@ -31,7 +34,7 @@ public sealed class FileSafetyTests : IDisposable
 
     // Answers of the fake API: null means HTTP 503, otherwise the body.
     private Func<string, string?>? _apiOverride;
-    private Func<string, HttpContent?> _media = _ => new StringContent("media");
+    private Func<string, HttpContent?> _media = _ => new StringContent(Media);
     private string _ffmpeg = "cp \"$5\" \"$last\"";
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -125,6 +128,13 @@ public sealed class FileSafetyTests : IDisposable
     {
         var folder = Directory.CreateDirectory(Path.Combine(item.ContainingFolderPath, "theme-music")).FullName;
         File.WriteAllText(Path.Combine(folder, name), "old");
+    }
+
+    private static string Theme(BaseItem item, string folder, string name, string content = Media)
+    {
+        var path = Path.Combine(Directory.CreateDirectory(Path.Combine(item.ContainingFolderPath, folder)).FullName, name);
+        File.WriteAllText(path, content);
+        return path;
     }
 
     private async Task<List<double>> Run(AnimeThemesDownloader downloader, PluginConfiguration configuration, params BaseItem[] items)
@@ -263,10 +273,184 @@ public sealed class FileSafetyTests : IDisposable
         Assert.True(File.Exists(video));
 
         // Once the series has its audio, both go: videos are switched off.
-        _media = _ => new StringContent("media");
+        _media = _ => new StringContent(Media);
         await Run(downloader, config, series, season);
         Assert.Empty(Files(season));
         Assert.False(File.Exists(video));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOldFileOfTheTypeSwitchedOffDoesNotReplaceASeasonsThemes(bool audioWanted)
+    {
+        AddAnime(1, "Show");
+        var series = CreateSeries("Show", 10);
+        var season = CreateSeason(series, 1, 100);
+        var (off, offName, on, onName) = audioWanted
+            ? ("backdrops", "Show1__0.webm", "theme-music", "Wrong__40.mp3")
+            : ("theme-music", "Show1__0.mp3", "backdrops", "Wrong__40.webm");
+        var seriesOld = Theme(series, off, offName);
+        var seasonOff = Theme(season, off, offName);
+        var seasonOn = Theme(season, on, onName);
+        var config = Config();
+        config.SeasonThemes = true;
+        if (!audioWanted)
+        {
+            (config.AudioSettings, config.VideoSettings) = (config.VideoSettings, config.AudioSettings);
+        }
+
+        using var downloader = CreateDownloader();
+
+        _media = _ => null;
+        await Run(downloader, config, series, season);
+        Assert.True(File.Exists(seriesOld));
+        Assert.True(File.Exists(seasonOff));
+        Assert.True(File.Exists(seasonOn));
+
+        // Once the series has the type wanted, all the old ones go.
+        _media = _ => new StringContent(Media);
+        await Run(downloader, config, series, season);
+        Assert.False(File.Exists(seriesOld));
+        Assert.False(File.Exists(seasonOff));
+        Assert.False(File.Exists(seasonOn));
+        Assert.Single(Directory.GetFiles(Path.Combine(series.Path, on)));
+    }
+
+    [Theory]
+    [InlineData("folder", false)]
+    [InlineData("folder", true)]
+    [InlineData("file", false)]
+    [InlineData("file", true)]
+    [InlineData("season", false)]
+    public async Task ALinkIsNoReplacementForASeasonsThemes(string linked, bool nothingWanted)
+    {
+        AddAnime(1, "Show");
+        var series = CreateSeries("Show", 10);
+        var season = CreateSeason(series, 1, 100);
+        string only;
+        if (linked == "season")
+        {
+            // The season's folder leads to the series' own.
+            only = Theme(series, "theme-music", "Show1__40.mp3");
+            Directory.Delete(season.Path);
+            Directory.CreateSymbolicLink(season.Path, series.Path);
+        }
+        else
+        {
+            only = Theme(season, "theme-music", "Show1__40.mp3");
+            var folder = Path.Combine(series.Path, "theme-music");
+            if (linked == "folder")
+            {
+                Directory.CreateSymbolicLink(folder, Path.GetDirectoryName(only)!);
+            }
+            else
+            {
+                Directory.CreateDirectory(folder);
+
+                // Under the wanted name, or under one of the user's own, which no cleanup of the series removes.
+                File.CreateSymbolicLink(Path.Combine(folder, nothingWanted ? "mine.mp3" : "Show1__40.mp3"), only);
+            }
+        }
+
+        var config = Config();
+        config.SeasonThemes = true;
+
+        // When the filters leave nothing to download, the series' run is complete and only the link itself says no.
+        config.AudioSettings.IgnoreOPs = nothingWanted;
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, config, series, season);
+
+        Assert.True(File.Exists(only));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not a theme")]
+    public async Task ABrokenFileUnderTheWantedNameIsNoReplacement(string content)
+    {
+        AddAnime(1, "Show");
+        var series = CreateSeries("Show", 10);
+        var broken = Theme(series, "theme-music", "Show1__40.mp3", content);
+        var old = Theme(series, "theme-music", "Old__40.mp3");
+        var video = Theme(series, "backdrops", "Show1__0.webm");
+        _media = _ => null;
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, Config(), series);
+        Assert.True(File.Exists(old));
+        Assert.True(File.Exists(video));
+
+        // An empty one is downloaded again; one with a content may be the user's and stays.
+        _media = _ => new StringContent(Media);
+        await Run(downloader, Config(), series);
+        Assert.Equal(content.Length == 0 ? Media : content, await File.ReadAllTextAsync(broken));
+        Assert.Equal(content.Length > 0, File.Exists(old));
+        Assert.Equal(content.Length > 0, File.Exists(video));
+    }
+
+    [Fact]
+    public async Task AWantedNameThatIsALinkIsKeptAndDeletesNothing()
+    {
+        AddAnime(1, "Show");
+        var series = CreateSeries("Show", 10);
+        var target = Theme(series, "theme-music", "Old__40.mp3");
+        var link = Path.Combine(series.Path, "theme-music", "Show1__40.mp3");
+        File.CreateSymbolicLink(link, target);
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, Config(), series);
+        Assert.True(File.Exists(target));
+
+        // Not even when what it leads to is away: the link is somebody's.
+        File.Delete(target);
+        await Run(downloader, Config(), series);
+        Assert.Equal(target, new FileInfo(link).LinkTarget);
+    }
+
+    [Fact]
+    public async Task AnEmptyConversionIsNotPublished()
+    {
+        _ffmpeg = ": > \"$last\"";
+        var series = CreateSeries("Show", 10);
+        Put(series, "Old__40.mp3");
+        using var downloader = CreateDownloader();
+
+        await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
+
+        Assert.Equal(["Old__40.mp3"], Files(series));
+    }
+
+    [Theory]
+    [InlineData("download")]
+    [InlineData("lookup")]
+    [InlineData("themes")]
+    public async Task ASeasonKeepsItsThemesUntilTheSeriesRunIsComplete(string missing)
+    {
+        AddAnime(1, "Show");
+        AddAnime(2, "Show 2nd Season", withThemes: missing != "themes");
+        var series = CreateSeries("Show", 10);
+        var season = CreateSeason(series, 1, 100);
+        var old = Theme(season, "theme-music", "Wrong__40.mp3");
+        var config = Config();
+        config.SeasonThemes = true;
+        config.RelatedAnime = RelatedAnimeMode.LaterSeasons;
+        using var downloader = CreateDownloader();
+
+        // The series gets one of its two themes.
+        _media = url => missing == "download" && url.EndsWith("/2", StringComparison.Ordinal) ? null : new StringContent(Media);
+        _apiOverride = body => missing == "lookup" && body.Contains("series(slug", StringComparison.Ordinal) ? null : Api(body);
+        await Run(downloader, config, series, season);
+        Assert.Equal(["Show1__40.mp3"], Files(series));
+        Assert.True(File.Exists(old));
+
+        AddAnime(2, "Show 2nd Season");
+        _media = _ => new StringContent(Media);
+        _apiOverride = null;
+        await Run(downloader, config, series, season);
+        Assert.Equal(["Show1__40.mp3", "Show2__40.mp3"], Files(series));
+        Assert.False(File.Exists(old));
     }
 
     [Theory]
@@ -316,7 +500,7 @@ public sealed class FileSafetyTests : IDisposable
         await downloader.HandleAsync(series, [OneTheme("Show1")], noOpenings, CancellationToken.None);
         Assert.True(File.Exists(video));
 
-        _media = _ => new StringContent("media");
+        _media = _ => new StringContent(Media);
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
         Assert.False(File.Exists(video));
         Assert.Equal(["Show1__40.mp3"], Files(series));
@@ -342,7 +526,7 @@ public sealed class FileSafetyTests : IDisposable
                 Put(series, "Show1__40.mp3");
             }
 
-            return new StringContent("media");
+            return new StringContent(Media);
         };
         using var downloader = CreateDownloader();
 
@@ -391,6 +575,26 @@ public sealed class FileSafetyTests : IDisposable
         await Run(downloader, Config(), a, b, season);
 
         Assert.Equal(["Show1__40.mp3"], Files(a));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASeasonFolderLinkedToItsSeriesDeletesNothingThere(bool seasonThemes)
+    {
+        AddAnime(1, "Show");
+        AddAnime(2, "Other");
+        var series = CreateSeries("Show", 10);
+        var season = CreateSeason(series, 2, 200);
+        season.Path = Path.Combine(_root, "Season link");
+        Directory.CreateSymbolicLink(season.Path, series.Path);
+        var config = Config();
+        config.SeasonThemes = seasonThemes;
+        using var downloader = CreateDownloader();
+
+        await Run(downloader, config, series, season);
+
+        Assert.Equal(["Show1__40.mp3"], Files(series));
     }
 
     [Fact]
@@ -525,7 +729,7 @@ public sealed class FileSafetyTests : IDisposable
                 source.Cancel();
             }
 
-            return new StringContent("media");
+            return new StringContent(Media);
         };
         var series = CreateSeries("Show", 10);
         using var downloader = CreateDownloader();
@@ -570,13 +774,13 @@ public sealed class FileSafetyTests : IDisposable
         var volume = Environment.GetEnvironmentVariable(SmallVolumeFactAttribute.Variable)!;
         Assert.True(new DriveInfo(volume).AvailableFreeSpace < 12_000_000);
         var series = new Series { Id = Guid.NewGuid(), Name = "Show", Path = Directory.CreateDirectory(Path.Combine(volume, "Show")).FullName };
-        _media = _ => new ByteArrayContent(new byte[12_000_000]);
+        _media = _ => new ByteArrayContent([.. "ID3"u8, .. new byte[12_000_000]]);
         using var downloader = CreateDownloader();
 
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
         Assert.Empty(Directory.GetFileSystemEntries(series.Path));
 
-        _media = _ => new StringContent("media");
+        _media = _ => new StringContent(Media);
         await downloader.HandleAsync(series, [OneTheme("Show1")], Config(), CancellationToken.None);
         Assert.Equal(["Show1__40.mp3"], Files(series));
     }

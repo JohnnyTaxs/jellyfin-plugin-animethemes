@@ -381,7 +381,7 @@ public sealed class AnimeThemesDownloaderTests : IDisposable
                     requests.Add(request.RequestUri!.ToString());
                 }
 
-                return Task.FromResult(new HttpResponseMessage(status) { Content = new ByteArrayContent([1, 2, 3]) });
+                return Task.FromResult(new HttpResponseMessage(status) { Content = new ByteArrayContent("ID3"u8.ToArray()) });
             }
         }
     }

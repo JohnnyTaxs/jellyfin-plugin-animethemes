@@ -57,7 +57,7 @@ public static class SeasonThemePlanner
     /// Finds the seasons certain to play the series' themes: both were looked up and every anime of the season is the
     /// series' own. Themes this plugin once wrote there came from another ID and are obsolete.
     /// </summary>
-    /// <remarks>A season without an ID, or whose anime was not found, is not certain and not returned.</remarks>
+    /// <remarks>A season without an ID, or whose anime was not found or came without themes, is not certain and not returned.</remarks>
     /// <param name="seasons">The seasons of the library's series.</param>
     /// <param name="animeByAniList">The anime found on AnimeThemes for each AniList ID.</param>
     /// <param name="seriesOwnAnimeIds">For each series looked up in this run, the AnimeThemes IDs of its own anime.</param>
@@ -70,7 +70,7 @@ public static class SeasonThemePlanner
             .Where(s => s.AniListId is { } id
                 && animeByAniList.GetValueOrDefault(id) is { Length: > 0 } anime
                 && seriesOwnAnimeIds.TryGetValue(s.SeriesId, out var own)
-                && anime.All(a => own.Contains(a.Id)))
+                && anime.All(a => own.Contains(a.Id) && a.Themes is { Count: > 0 }))
             .Select(s => s.Id)
             .ToList();
 }
